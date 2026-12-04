@@ -135,11 +135,18 @@
     const token = data && data.session && data.session.access_token;
     if (!token) throw new Error('Sesión expirada. Vuelve a iniciar sesión.');
     const sup = global.SUPABASE_CONFIG || {};
-    const res = await fetch(String(sup.url || '').replace(/\/$/, '') + '/functions/v1/billing', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token, apikey: sup.anonKey || '' },
-      body: JSON.stringify(Object.assign({ action }, extra || {})),
-    });
+    // Sin el encabezado apikey: el preflight CORS de `billing` no lo aceptaba y
+    // el navegador cortaba la llamada («Failed to fetch»). El JWT basta.
+    let res;
+    try {
+      res = await fetch(String(sup.url || '').replace(/\/$/, '') + '/functions/v1/billing', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token },
+        body: JSON.stringify(Object.assign({ action }, extra || {})),
+      });
+    } catch (_) {
+      throw new Error('No pudimos conectar con el servidor de pagos. Revisa tu conexión e inténtalo de nuevo.');
+    }
     let body = null;
     try { body = await res.json(); } catch (_) { /* no-JSON */ }
     if (!res.ok) {

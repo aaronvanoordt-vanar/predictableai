@@ -184,6 +184,7 @@ window.I18N_DICTS.en = Object.assign(window.I18N_DICTS.en || {}, {
   "ajustes configuración perfil cuenta equipo": "settings configuration profile account team",
   "créditos comprar saldo plan recargar suscripción facturación": "credits buy balance plan top up subscription billing",
   "cerrar sesión salir logout": "log out sign out logout",
+  "No pudimos conectar con el servidor de pagos. Revisa tu conexión e inténtalo de nuevo.": "We couldn't reach the payment server. Check your connection and try again.",
   "No se pudo abrir el pago: {0}": "Couldn't open checkout: {0}",
   "Créditos insuficientes.{0} Activa tu plan o recarga para continuar.": "Not enough credits.{0} Activate your plan or top up to continue.",
   "al mes": "per month",
