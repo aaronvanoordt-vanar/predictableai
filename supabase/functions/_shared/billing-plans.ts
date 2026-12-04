@@ -5,8 +5,10 @@
  * (solo para mostrarlos): si cambias un número aquí, cámbialo allá.
  *
  * Plan vigente por usuario: `current_plan()` en Postgres → 'free' | 'starter'
- * | 'growth'. Growth es un servicio asistido (lo da de alta el equipo a mano,
- * provider = 'manual'); no se vende por Checkout.
+ * | 'growth'. Growth es un plan de software más grande (propuesta 2026-12-04:
+ * 297 USD/mes, 5,000 créditos/mes; docs/PRICING.md). Mientras no tenga precio
+ * en Stripe no se vende por Checkout: el equipo lo activa a mano
+ * (provider = 'manual').
  */
 
 export type Plan = "free" | "starter" | "growth";

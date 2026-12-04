@@ -8,7 +8,7 @@
 |---|---|
 | Pasarela | **Stripe**, a nombre de la LLC de Wyoming. El precio de lista es en **USD**; desde 2026-10-17 (Fase A de `docs/BILLING_LATAM.md`) Checkout puede cobrar el equivalente en MXN, BRL, COP, CLP o PEN y aceptar OXXO y Pix en recargas, siempre liquidando en USD. |
 | Costo de Apollo para la plataforma | Plan de 447 USD con ~20k créditos, o sea **~0.022 USD por crédito de Apollo**. Revelar un email cuesta 1 crédito, un teléfono 8 y exportar 1. |
-| Self-serve | **Un solo plan pago: Starter.** Growth es un **servicio asistido que se cobra por resultados**: no se vende por Checkout. El equipo lo da de alta a mano (`subscriptions.provider = 'manual'`). |
+| Self-serve | **Starter y Growth son planes de software.** Hasta el 2026-12-04 Growth era un servicio asistido con reuniones por contrato; desde entonces el trabajo hecho por un equipo lo vende Vanar (vanarsi.com) y **Growth es un plan más grande con más créditos** (propuesta 2026-12-04, pendiente de confirmar el precio y de crear el precio en Stripe). Mientras no esté en Stripe no se vende por Checkout: el equipo lo activa a mano (`subscriptions.provider = 'manual'`). |
 | Prueba | **Gratis y sin tarjeta.** Con el **email de la empresa** (confirmado, una prueba por dominio): **300 créditos que vencen a los 30 días**. Con un email personal: **100 créditos sin vencimiento**. El primer detector del Radar corre sus primeros 30 días sin costo. La prueba no incluye lo que corre solo (Hub automático, re-plan del Radar, playbook automático), permite como máximo 2 detectores del Radar activos y, con la key de Apollo de la plataforma, revela como máximo 25 emails y ningún teléfono. Revisión y números en `docs/TRIAL_REVIEW.md` (2026-10-17, opción B). |
 | Cuentas existentes | **Se reinician.** La migración deja las 22 cuentas en los 100 créditos de la prueba; casi todo su saldo venía de compras simuladas. |
 
@@ -16,13 +16,13 @@
 
 | | **Prueba** | **Starter** | **Growth** |
 |---|---|---|---|
-| Precio | 0 | **97 USD/mes** o **77 USD/mes pagando el año** (924 USD) | por resultados (servicio asistido) |
-| Créditos | 300 por 30 días con email corporativo; 100 sin vencimiento con email personal | **1,500 cada mes** | a medida (se configura por cuenta) |
-| Usuarios | 1 | 1 | a medida |
+| Precio | 0 | **97 USD/mes** o **77 USD/mes pagando el año** (924 USD) | **297 USD/mes** o **237 USD/mes pagando el año** (2,844 USD) — propuesta 2026-12-04, pendiente de confirmar el precio y de crear el precio en Stripe |
+| Créditos | 300 por 30 días con email corporativo; 100 sin vencimiento con email personal | **1,500 cada mes** | **5,000 cada mes** (~0.059 USD/crédito; propuesta) |
+| Usuarios | 1 | 1 | 1 |
 | Hub automático | no | semanal + mensual | diario + semanal + mensual |
 | Detectores del Radar activos a la vez | 2 | 5 | 15 |
 | Re-plan del Radar desde el Hub y playbook automático | no | sí | sí |
-| Recargas | no | sí | — |
+| Recargas | no | sí | sí |
 
 **Recargas** (solo con plan activo; los créditos no vencen):
 
