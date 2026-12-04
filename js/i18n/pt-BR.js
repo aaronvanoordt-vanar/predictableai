@@ -10,6 +10,9 @@
  */
 window.I18N_DICTS = window.I18N_DICTS || {};
 window.I18N_DICTS['pt-BR'] = {
+  // Personas — Crecimiento y equipo (2026-12-04)
+  "Limpiar crecimiento y equipo": "Limpar crescimento e equipe",
+  "Limpiar industria y keywords": "Limpar setor e palavras-chave",
   // Empresas — filtros de la API de Apollo (2026-12-04)
   "Crecimiento y equipo": "Crescimento e equipe",
   "Crecimiento de empleados (%)": "Crescimento de funcionários (%)",
