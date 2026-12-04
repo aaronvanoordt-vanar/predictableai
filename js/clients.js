@@ -138,6 +138,8 @@
     materials: [],
     photoUrl: null,         // signed url of current client photo
     gridPhotoUrls: {},      // path -> signed url
+    linkLogos: {},          // link id -> { src, site } (empresas vinculadas)
+    linkLogosKey: '',       // ids vinculados ya consultados
     saveTimer: null,
     pendingPatch: null,
     saveSeq: 0,
@@ -154,7 +156,7 @@
 
   async function fetchClients() {
     var res = await sb().from('clients')
-      .select('id,name,photo_path,status,country,start_date,created_at')
+      .select('id,name,photo_path,status,country,start_date,created_at,website')
       .order('created_at', { ascending: false });
     if (res.error) throw res.error;
     return res.data || [];
@@ -308,6 +310,104 @@
     return String(name || '?').trim().split(/\s+/).slice(0, 2).map(function (w) { return w[0] || ''; }).join('').toUpperCase();
   }
 
+  // ── Logos de las tarjetas ─────────────────────────────────────────────
+  // Sin servicios de terceros: el logo subido (cliente o marca de la empresa
+  // vinculada) o, si no hay, el ícono que publica el propio sitio web
+  // (apple-touch-icon). Si el sitio no lo tiene, quedan las iniciales.
+  function siteHost(url) {
+    var raw = String(url || '').trim();
+    if (!raw) return '';
+    try {
+      var u = new URL(/^https?:\/\//i.test(raw) ? raw : 'https://' + raw);
+      var h = u.hostname.toLowerCase();
+      return /^[a-z0-9.-]+\.[a-z]{2,}$/.test(h) ? h : '';
+    } catch (e) { return ''; }
+  }
+
+  function photoHtml(name, src, site) {
+    if (src) return '<img class="cl-logo" src="' + esc(src) + '" alt="">';
+    var host = siteHost(site);
+    if (host) {
+      return '<img class="cl-logo" data-site-icon="1" src="' + esc('https://' + host + '/apple-touch-icon.png') +
+        '" alt="" referrerpolicy="no-referrer" data-initials="' + esc(initials(name)) + '">';
+    }
+    return '<div class="cl-avatar">' + esc(initials(name)) + '</div>';
+  }
+
+  // Un ícono que no existe o es diminuto vuelve a las iniciales.
+  function wireSiteIcons(root) {
+    root.querySelectorAll('img[data-site-icon]').forEach(function (img) {
+      function fallback() {
+        var box = img.parentNode;
+        if (!box) return;
+        box.classList.remove('cl-card-photo-logo');
+        box.innerHTML = '<div class="cl-avatar">' + esc(img.getAttribute('data-initials') || '?') + '</div>';
+      }
+      img.addEventListener('error', fallback, { once: true });
+      img.addEventListener('load', function () { if (img.naturalWidth < 48) fallback(); }, { once: true });
+      if (img.complete && img.naturalWidth < 48) fallback();
+    });
+  }
+
+  async function loadLinkLogos(linked) {
+    var ids = linked.filter(function (l) { return l.status === 'active' || l.status === 'pending'; })
+      .map(function (l) { return l.id; }).sort().join(',');
+    if (ids === state.linkLogosKey) return false;
+    state.linkLogosKey = ids;
+    var out = {};
+    if (ids) {
+      var r = await sb().rpc('agency_linked_logos');
+      var rows = r.error ? [] : (r.data || []);
+      var paths = [];
+      rows.forEach(function (x) {
+        if (x.agency_logo_path) paths.push(x.agency_logo_path);
+        if (x.brand_logo_path) paths.push(x.brand_logo_path);
+      });
+      var urls = {};
+      if (paths.length) {
+        var su = await sb().storage.from('brand-assets').createSignedUrls(paths, 3600);
+        if (!su.error && su.data) su.data.forEach(function (u) { if (u.signedUrl && u.path) urls[u.path] = u.signedUrl; });
+      }
+      rows.forEach(function (x) {
+        out[x.id] = {
+          // El logo que subió la agencia manda: lo eligió para esta tarjeta.
+          src: urls[x.agency_logo_path] || urls[x.brand_logo_path] || null,
+          site: x.website || '',
+          own: !!x.agency_logo_path,
+          ownPath: x.agency_logo_path || null,
+        };
+      });
+    }
+    state.linkLogos = out;
+    return true;
+  }
+
+  async function uploadLinkLogo(linkId, file, btn) {
+    if (!/^image\/(png|jpeg|webp)$/.test(file.type)) { toast('Usa una imagen PNG, JPG o WebP.', 'error'); return; }
+    if (file.size > 2 * 1024 * 1024) { toast('La imagen pesa más de 2 MB.', 'error'); return; }
+    var label = btn.textContent;
+    btn.disabled = true; btn.textContent = 'Subiendo…';
+    try {
+      var path = window.currentUser.id + '/linked-' + linkId + '-' + Date.now() + '.' + fileExt(file.name);
+      var up = await sb().storage.from('brand-assets').upload(path, file, { upsert: false, contentType: file.type });
+      if (up.error) throw up.error;
+      var old = (state.linkLogos[linkId] || {}).ownPath;
+      var r = await sb().rpc('agency_link_set_logo', { p_id: linkId, p_path: path });
+      if (r.error) {
+        sb().storage.from('brand-assets').remove([path]).catch(function () {});
+        throw r.error;
+      }
+      if (old) sb().storage.from('brand-assets').remove([old]).catch(function () {});
+      state.linkLogosKey = '';
+      await loadLinkLogos((agencyData().linked || []));
+      toast('Logo actualizado', 'success');
+      renderGrid();
+    } catch (e) {
+      btn.disabled = false; btn.textContent = label;
+      toast('No se pudo subir el logo: ' + (e.message || e), 'error');
+    }
+  }
+
   // Marca de tiempo completa (la usa el aviso de "el cliente editó su portal").
   function fmtDateTime(ts) {
     if (!ts) return '';
@@ -331,7 +431,8 @@
       '.cl-card{background:var(--surface);border:1px solid var(--hair-3);border-radius:var(--r-lg);overflow:hidden;cursor:pointer;transition:box-shadow .15s,transform .15s;box-shadow:var(--shadow-1)}',
       '.cl-card:hover{box-shadow:var(--shadow-2);transform:translateY(-2px)}',
       '.cl-card-photo{height:120px;background:var(--surface2);display:flex;align-items:center;justify-content:center;overflow:hidden}',
-      '.cl-card-photo img{width:100%;height:100%;object-fit:cover}',
+      '.cl-card-photo img{width:100%;height:100%;object-fit:contain;padding:14px 16px;box-sizing:border-box}',
+      '.cl-card-photo-logo{background:#fff}',
       '.cl-avatar{width:52px;height:52px;border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:18px}',
       '.cl-card-body{padding:12px 14px;display:flex;flex-direction:column;gap:6px}',
       '.cl-card-enter{align-self:flex-start;margin-top:4px;border:1px solid var(--hair-3);background:transparent;color:var(--accent);border-radius:999px;padding:4px 10px;font:inherit;font-size:12px;font-weight:600;cursor:pointer}',
@@ -488,6 +589,9 @@
       var paths = state.clients.map(function (c) { return c.photo_path; }).filter(Boolean);
       state.gridPhotoUrls = await signPaths(paths);
       renderGrid();
+      loadLinkLogos(agencyData().linked || []).then(function (changed) {
+        if (changed && state.view === 'grid') renderGrid();
+      }).catch(function () { /* sin logos: quedan las iniciales */ });
     } catch (e) {
       state.body.innerHTML = '<div class="cl-empty">⚠ No se pudieron cargar los clientes: ' + esc(e.message || e) + '</div>';
     }
@@ -525,14 +629,18 @@
   function linkedCard(l) {
     var st = LINK_LABEL[l.status] || [l.status, 'cl-st-gray'];
     var name = l.member_name || l.label || l.invited_email;
+    var logo = state.linkLogos[l.id] || {};
     var acts = '';
     if (l.status === 'active') acts += '<button type="button" class="cl-card-enter" data-link-enter="' + esc(l.id) + '">Entrar a su cuenta →</button>';
     if (l.status === 'active' || l.status === 'pending') {
       acts += '<button type="button" class="cl-card-sec" data-link-revoke="' + esc(l.id) + '" data-active="' + (l.status === 'active' ? '1' : '') + '">' +
         (l.status === 'active' ? 'Desvincular' : 'Cancelar invitación') + '</button>';
+      acts += '<button type="button" class="cl-card-sec" data-link-logo="' + esc(l.id) + '" title="Sube el logo de esta empresa (PNG, JPG o WebP)">' +
+        (logo.own ? 'Cambiar logo' : 'Subir logo') + '</button>';
     }
+    var hasImg = !!(logo.src || siteHost(logo.site));
     return '<div class="cl-card cl-card-linked">' +
-      '<div class="cl-card-photo"><div class="cl-avatar">' + esc(initials(name)) + '</div></div>' +
+      '<div class="cl-card-photo' + (hasImg ? ' cl-card-photo-logo' : '') + '">' + photoHtml(name, logo.src, logo.site) + '</div>' +
       '<div class="cl-card-body">' +
         '<div class="cl-card-name">' + esc(name) + '</div>' +
         '<div class="cl-card-meta"><span class="cl-chip ' + st[1] + '">' + esc(st[0]) + '</span></div>' +
@@ -548,11 +656,9 @@
     var cards = state.clients.map(function (c) {
       var st = statusMeta(c.status);
       var url = c.photo_path ? state.gridPhotoUrls[c.photo_path] : null;
-      var photo = url
-        ? '<img src="' + esc(url) + '" alt="">'
-        : '<div class="cl-avatar">' + esc(initials(c.name)) + '</div>';
+      var hasImg = !!(url || siteHost(c.website));
       return '<div class="cl-card' + (ag.open && ag.open.id === c.id ? ' cl-card-sel' : '') + '" data-id="' + esc(c.id) + '">' +
-        '<div class="cl-card-photo">' + photo + '</div>' +
+        '<div class="cl-card-photo' + (hasImg ? ' cl-card-photo-logo' : '') + '">' + photoHtml(c.name, url, c.website) + '</div>' +
         '<div class="cl-card-body">' +
           '<div class="cl-card-name">' + esc(c.name) + '</div>' +
           '<div class="cl-card-meta">' +
@@ -611,6 +717,18 @@
         if (c) deleteClient(c, btn);
       });
     });
+    wireSiteIcons(state.body);
+    state.body.querySelectorAll('[data-link-logo]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        var input = document.createElement('input');
+        input.type = 'file';
+        input.accept = 'image/png,image/jpeg,image/webp';
+        input.addEventListener('change', function () {
+          if (input.files && input.files[0]) uploadLinkLogo(btn.getAttribute('data-link-logo'), input.files[0], btn);
+        });
+        input.click();
+      });
+    });
     state.body.querySelectorAll('[data-link-enter]').forEach(function (btn) {
       btn.addEventListener('click', function () { window.Agency.enterLinked(btn, btn.getAttribute('data-link-enter')); });
     });
@@ -625,7 +743,11 @@
   }
 
   document.addEventListener('predictable:agency-data', function () {
-    if (state.view === 'grid' && state.body && state.clients) renderGrid();
+    if (!(state.view === 'grid' && state.body && state.clients)) return;
+    renderGrid();
+    loadLinkLogos(agencyData().linked || []).then(function (changed) {
+      if (changed && state.view === 'grid') renderGrid();
+    }).catch(function () { /* sin logos: quedan las iniciales */ });
   });
 
   // Borra el cliente (tarjeta o ficha). La fila de su espacio cae en cascada
