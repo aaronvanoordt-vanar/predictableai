@@ -6648,6 +6648,7 @@ window.I18N_DICTS.en = Object.assign(window.I18N_DICTS.en || {}, {
   "Rechazó": "Declined",
   "Último ingreso": "Last entry",
   "Desvincular": "Unlink",
+  "Eliminar": "Delete",
   "Cancelar invitación": "Cancel invitation",
   "Todavía no has invitado a ninguna empresa.": "You haven't invited any company yet.",
   "Todas las cuentas de Predictable": "All Predictable accounts",
