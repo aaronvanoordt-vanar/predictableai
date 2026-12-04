@@ -10,6 +10,19 @@
  */
 window.I18N_DICTS = window.I18N_DICTS || {};
 window.I18N_DICTS['pt-BR'] = {
+  // Listas — menú de selección (2026-12-04)
+  "Seleccionar contactos": "Selecionar contatos",
+  "Seleccionar todos ({0})": "Selecionar todos ({0})",
+  "Seleccionar los {0} que coinciden": "Selecionar os {0} que correspondem",
+  "Seleccionar los primeros": "Selecionar os primeiros",
+  "Seleccionar": "Selecionar",
+  "De {0} contactos, en el orden de la tabla.": "De {0} contatos, na ordem da tabela.",
+  "Quitar selección ({0})": "Limpar seleção ({0})",
+  "{0} seleccionados": "{0} selecionados",
+  "{0} seleccionado": "{0} selecionado",
+  "Escribe cuántos contactos quieres seleccionar.": "Digite quantos contatos você quer selecionar.",
+  "Seleccionar todos, los primeros N o quitar la selección": "Selecionar todos, os primeiros N ou limpar a seleção",
+  "Opciones de selección": "Opções de seleção",
   // Personas — Crecimiento y equipo (2026-12-04)
   "Limpiar crecimiento y equipo": "Limpar crescimento e equipe",
   "Limpiar industria y keywords": "Limpar setor e palavras-chave",

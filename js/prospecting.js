@@ -438,7 +438,16 @@
     '.pros-colpop-opt input { accent-color:var(--accent); margin:0; }',
     '.pros-colpop-opt span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }',
     '.pros-colpop-opt em { font-style:normal; color:var(--text3); font-size:11.5px; }',
-    '.pros-colpop-empty { padding:10px 4px; color:var(--text3); }'
+    '.pros-colpop-empty { padding:10px 4px; color:var(--text3); }',
+    '.pros-selpop-opt { display:block; width:100%; text-align:left; border:0; background:none; color:var(--text); font-size:12.5px; padding:7px 6px; border-radius:6px; cursor:pointer; }',
+    '.pros-selpop-opt:hover:not([disabled]), .pros-selpop-opt:focus-visible { background:var(--surface3); }',
+    '.pros-selpop-opt[disabled] { color:var(--text3); cursor:default; }',
+    '.pros-selpop-n { margin:6px 0; padding:8px 6px; border-top:1px solid var(--border); border-bottom:1px solid var(--border); }',
+    '.pros-selpop-n label { display:block; color:var(--text2); margin-bottom:6px; }',
+    '.pros-selpop-row { display:flex; gap:8px; align-items:center; }',
+    '.pros-selpop-row input { width:90px; box-sizing:border-box; font-size:12.5px; padding:6px 8px; }',
+    '.pros-selpop-hint { margin-top:6px; font-size:11.5px; color:var(--text3); }',
+    '.pros-selcount { font-size:12px; font-weight:600; color:var(--accent-ink); margin-right:4px; }'
   ].join('\n');
 
   // Manual-add form grid lives inside a modal (outside #prospecting-shell),
@@ -3079,6 +3088,78 @@
     var first = el.querySelector('input'); if (first) first.focus();
   }
 
+  // Menú de la casilla de la cabecera: seleccionar todos, los primeros N o quitar.
+  // Siempre sobre los contactos que se ven (búsqueda y filtros aplicados), en su orden.
+  function selectPopBodyHtml() {
+    var st = state.listas;
+    var rows = visibleListMembers();
+    var total = rows.length;
+    var n = st.selected.size;
+    var filtered = total !== st.members.length;
+    var def = Math.min(total, 50);
+    return '<span class="pros-colpop-lbl">Seleccionar contactos</span>' +
+      '<button type="button" class="pros-selpop-opt" data-pop="sel-all"' + (total ? '' : ' disabled') + '>' +
+        esc(filtered ? 'Seleccionar los ' + fmtNum(total) + ' que coinciden' : 'Seleccionar todos (' + fmtNum(total) + ')') + '</button>' +
+      '<div class="pros-selpop-n">' +
+        '<label for="pros-selpop-count">Seleccionar los primeros</label>' +
+        '<div class="pros-selpop-row">' +
+          '<input type="number" id="pros-selpop-count" data-pop="sel-count" min="1" max="' + total + '" step="1" value="' + def + '"' + (total ? '' : ' disabled') + '>' +
+          '<button type="button" class="btn btn-primary btn-sm" data-pop="sel-first"' + (total ? '' : ' disabled') + '>Seleccionar</button>' +
+        '</div>' +
+        '<div class="pros-selpop-hint">' + esc('De ' + fmtNum(total) + ' contactos, en el orden de la tabla.') + '</div>' +
+      '</div>' +
+      (n ? '<button type="button" class="pros-selpop-opt" data-pop="sel-none">' + esc('Quitar selección (' + fmtNum(n) + ')') + '</button>' : '');
+  }
+
+  function openSelectPop(anchor) {
+    var wasSame = colPop && colPop.col === '__select';
+    closeColPop();
+    if (wasSame) return;
+    var st = state.listas;
+    var el = document.createElement('div');
+    el.className = 'pros-colpop';
+    el.setAttribute('role', 'dialog');
+    el.setAttribute('aria-label', 'Seleccionar contactos');
+    el.innerHTML = selectPopBodyHtml();
+    document.body.appendChild(el);
+    var r = anchor.getBoundingClientRect();
+    var left = Math.max(8, Math.min(r.left, window.innerWidth - el.offsetWidth - 8));
+    var top = Math.min(r.bottom + 4, Math.max(8, window.innerHeight - el.offsetHeight - 8));
+    el.style.left = left + 'px'; el.style.top = top + 'px';
+    var apply = function (rows) {
+      st.selected.clear();
+      rows.forEach(function (m) { st.selected.add(String(m.id)); });
+      closeColPop();
+      renderListsRight();
+    };
+    var pickFirst = function () {
+      var rows = visibleListMembers();
+      var inp = el.querySelector('[data-pop="sel-count"]');
+      var k = parseInt(inp && inp.value, 10);
+      if (!(k > 0)) { toast('Escribe cuántos contactos quieres seleccionar.', 'warn'); if (inp) inp.focus(); return; }
+      apply(rows.slice(0, Math.min(k, rows.length)));
+    };
+    el.addEventListener('click', function (e) {
+      var b = e.target.closest ? e.target.closest('[data-pop]') : null;
+      var kind = b && b.getAttribute('data-pop');
+      if (kind === 'sel-all') apply(visibleListMembers());
+      else if (kind === 'sel-first') pickFirst();
+      else if (kind === 'sel-none') apply([]);
+    });
+    el.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' && e.target.getAttribute('data-pop') === 'sel-count') { e.preventDefault(); pickFirst(); }
+    });
+    colPop = {
+      el: el, col: '__select', timer: null,
+      onDown: function (e) { if (!el.contains(e.target) && !(e.target.closest && e.target.closest('[data-action="mem-check-all"]'))) closeColPop(); },
+      onKey: function (e) { if (e.key === 'Escape') closeColPop(); }
+    };
+    document.addEventListener('mousedown', colPop.onDown, true);
+    document.addEventListener('keydown', colPop.onKey, true);
+    window.addEventListener('resize', closeColPop);
+    var first = el.querySelector('button:not([disabled])'); if (first) first.focus();
+  }
+
   // Filtros por columna (estilo hoja de cálculo): las columnas de valores guardan
   // los valores marcados (vacío = todos) y las de texto / dato, un texto o «con» / «sin».
   function emptyColFilters() {
@@ -3866,6 +3947,7 @@
 
     // Acciones sobre la selección / la lista.
     html += '<div class="pros-actions" style="padding:10px 18px 14px">' +
+      '<span class="pros-selcount" data-sel-count' + (n ? '' : ' hidden') + '>' + esc(fmtNum(n) + (n === 1 ? ' seleccionado' : ' seleccionados')) + '</span>' +
       (all ? '' : '<button type="button" class="btn btn-ghost btn-sm" data-action="enrich-selected" data-credit-cost="enrich_phone" data-credit-muted' + (n ? '' : ' disabled') + '>Enriquecer</button>') +
       (all ? '' : '<button type="button" class="btn btn-ghost btn-sm" data-action="add-manual">' + SVG_USER_PLUS + ' Agregar manualmente</button>') +
       (window.Dialer ? '<button type="button" class="btn btn-ghost btn-sm" data-action="power-dial"' + (st.members.length ? '' : ' disabled') + ' title="Llama uno por uno a los seleccionados (o a todos los que ves) y marca el resultado de cada uno">' + SVG_PHONE + ' Llamar ' + (n ? 'a los seleccionados' : 'a la lista') + '</button>' : '') +
@@ -3889,8 +3971,9 @@
         : emptyHtml(SVG_LIST, 'Lista vacía', 'Agrega prospectos a esta lista desde Buscar.');
     } else {
       var allChecked = rows.length > 0 && rows.every(function (m) { return st.selected.has(String(m.id)); });
+      var someChecked = !allChecked && rows.some(function (m) { return st.selected.has(String(m.id)); });
       html += '<div class="pros-scroll-x"><table><thead><tr>' +
-        '<th style="width:34px"><input type="checkbox" data-action="mem-check-all"' + (allChecked ? ' checked' : '') + '></th>' +
+        '<th style="width:34px"><input type="checkbox" data-action="mem-check-all" aria-haspopup="true" title="Seleccionar todos, los primeros N o quitar la selección" aria-label="Opciones de selección"' + (allChecked ? ' checked' : '') + (someChecked ? ' data-indeterminate="1"' : '') + '></th>' +
         thFilterHtml('name') + thFilterHtml('title') + thFilterHtml('company') + thFilterHtml('country') + (all ? thFilterHtml('list') : '') + thFilterHtml('status') +
         thFilterHtml('email') + thFilterHtml('phone') + thFilterHtml('linkedin') + '<th>Notas</th>' +
         (aiCols() ? aiCols().headHtml() : '') + '<th></th>' +
@@ -3908,6 +3991,8 @@
       ? { id: active.getAttribute('data-id'), start: active.selectionStart, end: active.selectionEnd, scroll: active.scrollTop }
       : null;
     host.innerHTML = html;
+    var ind = host.querySelector('[data-action="mem-check-all"][data-indeterminate]');
+    if (ind) ind.indeterminate = true;
     if (window.Calls) {
       Array.prototype.forEach.call(host.querySelectorAll('[data-lead-calls]'), function (el) {
         window.Calls.renderLeadCalls(el, el.getAttribute('data-lead-calls')).catch(function () {});
@@ -3945,6 +4030,15 @@
       var btn = host.querySelector('[data-action="' + a + '"]');
       if (btn) btn.disabled = !n;
     });
+    var cnt = host.querySelector('[data-sel-count]');
+    if (cnt) { cnt.hidden = !n; cnt.textContent = fmtNum(n) + (n === 1 ? ' seleccionado' : ' seleccionados'); }
+    var head = host.querySelector('[data-action="mem-check-all"]');
+    if (head) {
+      var rows = visibleListMembers();
+      var sel = rows.filter(function (m) { return state.listas.selected.has(String(m.id)); }).length;
+      head.checked = rows.length > 0 && sel === rows.length;
+      head.indeterminate = sel > 0 && sel < rows.length;
+    }
   }
 
   // opts.keepSelection: refrescos por realtime no deben borrar lo marcado.
@@ -4075,6 +4169,11 @@
     var action = btn.getAttribute('data-action');
     var st = state.listas;
     if (window.AIColumns && window.AIColumns.handleClick(btn)) return;
+    if (action === 'mem-check-all') {
+      // La casilla no se marca sola: abre el menú (todos / primeros N / quitar).
+      e.preventDefault();
+      return openSelectPop(btn);
+    }
     if (action === 'create-list') {
       var input = document.getElementById('pros-newlist-name');
       var name = input ? input.value.trim() : '';
