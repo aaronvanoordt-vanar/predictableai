@@ -20,6 +20,11 @@
   async function init() {
     // La landing manda «Prueba gratis» a auth.html?mode=signup.
     if (new URLSearchParams(location.search).get('mode') === 'signup') setEmailMode('signup');
+    // «Activar Growth» de la landing (auth.html?plan=growth): js/credits.js
+    // abre el panel de pago con Growth elegido al entrar a la app.
+    if (new URLSearchParams(location.search).get('plan') === 'growth') {
+      try { localStorage.setItem('predictable_buy_intent', 'growth'); } catch (_) { /* sin storage */ }
+    }
     const session = await window.supabaseHelpers.getSession();
     if (session && session.user) {
       await routeAfterAuth({ instant: true });

@@ -12,7 +12,10 @@
  *       espejo del estado en `subscriptions`; al cancelarse vence la bolsa.
  *   invoice.paid
  *       alta o renovación del plan → billing_grant_plan_credits (vence lo que
- *       sobró del mes y entra la bolsa nueva). En el plan anual la factura es
+ *       sobró del mes y entra la bolsa nueva del plan: Starter o Growth, por
+ *       el precio de la suscripción). También la factura de un cambio de plan
+ *       (billing_reason subscription_update) con cobro: es el paso a Growth de
+ *       `billing` `upgrade`, que reinicia el ciclo. En el plan anual la factura es
  *       una vez al año: los meses siguientes los entrega el cron
  *       billing-monthly-grants (migración 20260923000007).
  *
@@ -27,7 +30,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.117.1";
-import { STARTER, TOPUP_PACKS } from "../_shared/billing-plans.ts";
+import { PLAN_MONTHLY_CREDITS, TOPUP_PACKS, planForSubscription } from "../_shared/billing-plans.ts";
 import { stripeRequest, verifyStripeSignature } from "../_shared/stripe.ts";
 import { cfdiMode } from "../_shared/cfdi.ts";
 
@@ -38,6 +41,14 @@ const ENDED_STATUSES = new Set(["canceled", "unpaid", "incomplete_expired"]);
 
 function json(body: unknown, status = 200) {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}
+
+/** Precios de Starter sobrescritos por env (billing los usa en Checkout). */
+function priceOverrides() {
+  return {
+    starter: [Deno.env.get("STRIPE_PRICE_STARTER_MONTHLY"), Deno.env.get("STRIPE_PRICE_STARTER_YEARLY")]
+      .filter((v): v is string => !!v),
+  };
 }
 
 function toIso(sec: unknown): string | null {
@@ -75,10 +86,11 @@ async function syncSubscription(supa: Json, sub: Json): Promise<string | null> {
   const periodStart = sub.current_period_start ?? item.current_period_start;
   const periodEnd = sub.current_period_end ?? item.current_period_end;
   const interval = item.price?.recurring?.interval === "year" ? "year" : "month";
+  const plan = planForSubscription(sub, priceOverrides());
 
   const { error } = await supa.from("subscriptions").upsert({
     user_id: userId,
-    plan: "starter",
+    plan,
     provider: "stripe",
     status: String(sub.status),
     billing_interval: interval,
@@ -86,7 +98,7 @@ async function syncSubscription(supa: Json, sub: Json): Promise<string | null> {
     current_period_start: toIso(periodStart),
     current_period_end: toIso(periodEnd),
     cancel_at_period_end: !!sub.cancel_at_period_end,
-    monthly_credits: STARTER.monthly_credits,
+    monthly_credits: PLAN_MONTHLY_CREDITS[plan],
     updated_at: new Date().toISOString(),
   }, { onConflict: "user_id" });
   if (error) throw new Error(`subscriptions upsert: ${error.message}`);
@@ -131,7 +143,12 @@ async function enqueueCfdi(supa: Json, doc: {
 
 async function handleInvoicePaid(supa: Json, invoice: Json) {
   const reason = String(invoice.billing_reason || "");
-  if (reason !== "subscription_create" && reason !== "subscription_cycle") return "ignored";
+  // subscription_update solo con cobro: el paso a Growth (`billing` upgrade)
+  // reinicia el ciclo y cobra la diferencia. Un cambio sin cobro (crédito a
+  // favor) no entrega otra bolsa.
+  const planChange = reason === "subscription_update";
+  if (reason !== "subscription_create" && reason !== "subscription_cycle" && !planChange) return "ignored";
+  if (planChange && !(Number(invoice.amount_paid) > 0)) return "ignored";
   const subId = invoice.subscription ?? invoice.parent?.subscription_details?.subscription;
   if (typeof subId !== "string" || !subId) return "no_subscription";
   // Facturas de otras líneas de negocio de la cuenta: ni se consultan.
@@ -140,14 +157,15 @@ async function handleInvoicePaid(supa: Json, invoice: Json) {
   const sub = await stripeRequest("GET", `/subscriptions/${subId}`);
   const userId = await syncSubscription(supa, sub);
   if (!userId) return "no_user";
+  const plan = planForSubscription(sub, priceOverrides());
   const { error } = await supa.rpc("billing_grant_plan_credits", {
-    p_user_id: userId, p_credits: STARTER.monthly_credits, p_ref: String(invoice.id),
+    p_user_id: userId, p_credits: PLAN_MONTHLY_CREDITS[plan], p_ref: String(invoice.id),
   });
   if (error) throw new Error(`grant: ${error.message}`);
   const yearly = (sub as Json).items?.data?.[0]?.price?.recurring?.interval === "year";
   await enqueueCfdi(supa, {
     userId, kind: "invoice", sourceId: String(invoice.id),
-    description: `Plan Starter de predictable.ai (${yearly ? "anual" : "mensual"})`,
+    description: `Plan ${plan === "growth" ? "Growth" : "Starter"} de predictable.ai (${yearly ? "anual" : "mensual"})`,
     amount: invoice.amount_paid, currency: invoice.currency, livemode: invoice.livemode,
   });
   return "granted";

@@ -5,10 +5,10 @@
  * (solo para mostrarlos): si cambias un número aquí, cámbialo allá.
  *
  * Plan vigente por usuario: `current_plan()` en Postgres → 'free' | 'starter'
- * | 'growth'. Growth es un plan de software más grande (propuesta 2026-12-04:
- * 297 USD/mes, 5,000 créditos/mes; docs/PRICING.md). Mientras no tenga precio
- * en Stripe no se vende por Checkout: el equipo lo activa a mano
- * (provider = 'manual').
+ * | 'growth'. Growth es un plan de software más grande (2026-12-04: 297 USD/mes
+ * o 2,844 USD/año, 5,000 créditos/mes; docs/PRICING.md). Los dos se venden por
+ * Stripe Checkout; Starter → Growth es la acción `upgrade` de `billing`. El
+ * equipo puede seguir activando un plan a mano (provider = 'manual').
  */
 
 export type Plan = "free" | "starter" | "growth";
@@ -21,6 +21,9 @@ export type Interval = "month" | "year";
 export const STRIPE_IDS = {
   starter_product: "prod_VJX7PvkswZmaAy",
   starter_price: { month: "price_1UIu3908udt2Or8ylLCbEh1R", year: "price_1UIu3F08udt2Or8yCkVs8Ut3" } as Record<Interval, string>,
+  // Growth (live, 2026-12-04; lookup keys predictable_growth_monthly / _yearly).
+  growth_product: "prod_VkWYJQcB0zHkTT",
+  growth_price: { month: "price_1Uj1Vm08udt2Or8y2LeaLMxr", year: "price_1Uj1Vm08udt2Or8ydPN8GUgG" } as Record<Interval, string>,
   topup_product: "prod_VJX7Sop1tyZuUy",
   portal_configuration: "bpc_1UIu5Z08udt2Or8yPrz8NH5C",
 } as const;
@@ -30,6 +33,42 @@ export const STARTER = {
   monthly_credits: 1500,
   price_cents: { month: 9700, year: 92400 } as Record<Interval, number>,
 } as const;
+
+export const GROWTH = {
+  name: "predictable.ai Growth",
+  monthly_credits: 5000,
+  price_cents: { month: 29700, year: 284400 } as Record<Interval, number>,
+} as const;
+
+export type PaidPlan = "starter" | "growth";
+
+/** Créditos que trae cada mes un plan pagado. */
+export const PLAN_MONTHLY_CREDITS: Record<PaidPlan, number> = {
+  starter: STARTER.monthly_credits,
+  growth: GROWTH.monthly_credits,
+};
+
+/** Plan pagado de un precio de Stripe, o null si no es de predictable.ai. */
+export function planForPrice(priceId: unknown, overrides: Partial<Record<PaidPlan, string[]>> = {}): PaidPlan | null {
+  if (typeof priceId !== "string" || !priceId) return null;
+  const growth = [...Object.values(STRIPE_IDS.growth_price), ...(overrides.growth ?? [])];
+  const starter = [...Object.values(STRIPE_IDS.starter_price), ...(overrides.starter ?? [])];
+  if (growth.includes(priceId)) return "growth";
+  if (starter.includes(priceId)) return "starter";
+  return null;
+}
+
+/**
+ * Plan de una suscripción de Stripe: por el precio de su ítem y, si no se
+ * reconoce (un precio de Starter sobrescrito por env), por metadata.plan.
+ * Ante la duda, Starter: así era antes de Growth.
+ */
+// deno-lint-ignore no-explicit-any
+export function planForSubscription(sub: any, overrides: Partial<Record<PaidPlan, string[]>> = {}): PaidPlan {
+  const byPrice = planForPrice(sub?.items?.data?.[0]?.price?.id, overrides);
+  if (byPrice) return byPrice;
+  return sub?.metadata?.plan === "growth" ? "growth" : "starter";
+}
 
 // Prueba gratis (docs/TRIAL_REVIEW.md, opción B). Todos reciben
 // FREE_TRIAL_CREDITS al registrarse, sin vencimiento. Con un email

@@ -2,7 +2,9 @@
  * credits.js — Chip de créditos global + plan y recargas con Stripe.
  *
  * Economía en docs/PRICING.md. El modal muestra:
- *   · sin plan (prueba gratis): el plan Starter mensual/anual → Stripe Checkout;
+ *   · sin plan (prueba gratis): Starter o Growth, mensual/anual → Stripe Checkout;
+ *   · con Starter de Stripe: «Pasar a Growth» (billing `upgrade`: cobra la
+ *     diferencia al momento y entrega la bolsa de Growth);
  *   · con plan: saldo (bolsa del mes + recargas), paquetes de recarga →
  *     Stripe Checkout, y el portal de Stripe (tarjeta, facturas, cancelar).
  * Todo pasa por la edge function `billing`; los créditos los da SOLO
@@ -17,6 +19,16 @@
     month: { price: '97 USD', note: 'al mes' },
     year: { price: '77 USD', note: 'al mes · 924 USD al año' },
   };
+  const GROWTH = {
+    credits: 5000,
+    month: { price: '297 USD', note: 'al mes' },
+    year: { price: '237 USD', note: 'al mes · 2,844 USD al año' },
+  };
+  const PLANS = { starter: STARTER, growth: GROWTH };
+
+  // Quien eligió Growth en la landing (auth.html?plan=growth) llega aquí
+  // después de crear su cuenta: se abre el panel con Growth elegido.
+  const INTENT_KEY = 'predictable_buy_intent';
 
   // Recargas (solo con plan activo). No vencen.
   const PACKAGES = [
@@ -34,6 +46,7 @@
 
   let selectedPackage = PACKAGES[1].key;
   let selectedInterval = 'month';
+  let selectedPlan = 'starter';
 
   function esc(s) {
     return global.escHtml ? global.escHtml(s) : String(s == null ? '' : s);
@@ -229,7 +242,7 @@
   function renderIntervals() {
     return ['month', 'year'].map((k) => {
       const on = k === selectedInterval;
-      const o = STARTER[k];
+      const o = PLANS[selectedPlan][k];
       return `
       <label class="credits-int" data-int="${k}" style="
         flex:1; display:block; padding:12px; border-radius:var(--r-md,10px); cursor:pointer;
@@ -257,25 +270,65 @@
     return '';
   }
 
+  function renderPlans() {
+    return ['starter', 'growth'].map((k) => {
+      const on = k === selectedPlan;
+      const p = PLANS[k];
+      return `
+      <label class="credits-plan" data-plan="${k}" style="
+        flex:1; display:block; padding:12px; border-radius:var(--r-md,10px); cursor:pointer;
+        border:1px solid ${on ? 'var(--accent,#1F4BFF)' : 'var(--border2,rgba(10,10,15,.14))'};
+        background:${on ? 'var(--accent-soft,rgba(31,75,255,.1))' : 'var(--surface2,#F6F7F9)'};">
+        <input type="radio" name="credits-plan" value="${k}" ${on ? 'checked' : ''} style="accent-color:var(--accent,#1F4BFF)">
+        <span style="font-weight:700;font-size:13.5px;color:var(--ink,#0A0A0F)">${k === 'growth' ? 'Growth' : 'Starter'}</span>
+        <div style="${S.muted};margin-top:4px">${k === 'growth' ? '5,000 créditos al mes' : '1,500 créditos al mes'}</div>
+      </label>`;
+    }).join('');
+  }
+
+  function planBullets() {
+    const items = selectedPlan === 'growth'
+      ? ['Los 3 canales: email, WhatsApp y LinkedIn',
+         '~500 leads al mes con email, 3 mensajes IA y campaña',
+         'Radar con hasta 15 detectores activos · Hub diario, semanal y mensual',
+         'AI Sales Coach · búsqueda ilimitada · recargas cuando las necesites']
+      : ['Los 3 canales: email, WhatsApp y LinkedIn',
+         '~150 leads al mes con email, 3 mensajes IA y campaña',
+         'Radar con hasta 5 detectores activos · Hub semanal automático',
+         'AI Sales Coach · búsqueda ilimitada · 1 usuario'];
+    return items.map((t) => `<li>${esc(t)}</li>`).join('');
+  }
+
   function freeView(acct) {
     return `
       <p style="margin:0 0 14px;font-size:13px;color:var(--text2,rgba(10,10,15,.62));line-height:1.55">
-        Estás en la prueba gratis: te quedan <b>${acct.balance.toLocaleString((window.i18n ? i18n.locale() : 'es-MX'))} créditos</b>.${trialNote(acct)} Activa Starter para tener
-        <b>${STARTER.credits.toLocaleString((window.i18n ? i18n.locale() : 'es-MX'))} créditos cada mes</b>, el Hub y el Radar corriendo solos y poder recargar cuando lo necesites.
+        Estás en la prueba gratis: te quedan <b>${acct.balance.toLocaleString((window.i18n ? i18n.locale() : 'es-MX'))} créditos</b>.${trialNote(acct)} Activa un plan para tener
+        créditos cada mes, el Hub y el Radar corriendo solos y poder recargar cuando lo necesites.
       </p>
+      <div id="credits-plan-list" style="display:flex;gap:10px;margin-bottom:10px">${renderPlans()}</div>
       <div id="credits-int-list" style="display:flex;gap:10px;margin-bottom:12px">${renderIntervals()}</div>
-      <ul style="margin:0 0 14px;padding-left:18px;font-size:12.5px;color:var(--text2,rgba(10,10,15,.62));line-height:1.7">
-        <li>Los 3 canales: email, WhatsApp y LinkedIn</li>
-        <li>~150 leads al mes con email, 3 mensajes IA y campaña</li>
-        <li>Radar con hasta 5 detectores activos · Hub semanal automático</li>
-        <li>AI Sales Coach · búsqueda ilimitada · 1 usuario</li>
-      </ul>
-      <button id="credits-subscribe" type="button" class="btn btn-primary" style="width:100%;justify-content:center">Activar Starter</button>
+      <ul id="credits-plan-bullets" style="margin:0 0 14px;padding-left:18px;font-size:12.5px;color:var(--text2,rgba(10,10,15,.62));line-height:1.7">${planBullets()}</ul>
+      <button id="credits-subscribe" type="button" class="btn btn-primary" style="width:100%;justify-content:center">${selectedPlan === 'growth' ? 'Activar Growth' : 'Activar Starter'}</button>
       <p style="margin:10px 0 0;${S.muted};line-height:1.5">
         Pago seguro con Stripe. Sin permanencia: cancelas cuando quieras desde este mismo panel.
         Los créditos del plan se renuevan cada mes y no se acumulan; las recargas no vencen.
-        Email, WhatsApp y LinkedIn salen por tus cuentas de Apollo, WATI y Dripify, que pagas directo a cada proveedor.
+        Email, WhatsApp y LinkedIn salen por tus propias cuentas, que pagas directo a cada proveedor.
       </p>`;
+  }
+
+  function upgradeView(sub) {
+    if (sub.plan !== 'starter' || sub.provider !== 'stripe' || !['active', 'trialing'].includes(sub.status)) return '';
+    const yearly = sub.billing_interval === 'year';
+    const price = yearly ? '2,844 USD al año' : '297 USD al mes';
+    return `
+      <div style="${S.card}">
+        <div style="font-weight:700;font-size:13.5px;color:var(--ink,#0A0A0F)">Pasar a Growth</div>
+        <div style="margin-top:6px;${S.muted};line-height:1.6">
+          5,000 créditos cada mes en vez de 1,500, hasta 15 detectores del Radar y el Hub también a diario. ${price}:
+          hoy pagas solo la diferencia por lo que no usaste de Starter y tu ciclo empieza de nuevo con la bolsa de Growth.
+        </div>
+        <button id="credits-upgrade" type="button" class="btn btn-primary" style="width:100%;justify-content:center;margin-top:10px">Pasar a Growth</button>
+      </div>`;
   }
 
   function planView(acct) {
@@ -305,6 +358,7 @@
         </div>
         ${status}
       </div>
+      ${manual ? '' : upgradeView(sub)}
       ${manual ? '' : `
       <div style="font-weight:600;font-size:13px;margin:4px 0 8px;color:var(--ink,#0A0A0F)">Recargar créditos</div>
       <div id="credits-pkg-list">${renderPackages()}</div>
@@ -327,6 +381,27 @@
       if (global.uiHelpers && global.uiHelpers.toast) {
         global.uiHelpers.toast('No se pudo abrir el pago: ' + (err.message || err), 'error');
       }
+      if (restore) restore(label);
+      else { btn.disabled = false; btn.textContent = label; }
+    }
+  }
+
+  async function upgrade(btn) {
+    const ask = '¿Pasar a Growth? Se cobra hoy la diferencia a tu tarjeta y tu plan empieza un ciclo nuevo con 5,000 créditos.';
+    if (!global.confirm(global.i18n ? global.i18n.t(ask) : ask)) return;
+    const label = btn.textContent;
+    const restore = global.uiHelpers ? global.uiHelpers.setButtonLoading(btn, 'Cambiando de plan…') : null;
+    if (!restore) { btn.disabled = true; btn.textContent = 'Cambiando de plan…'; }
+    const toast = global.uiHelpers && global.uiHelpers.toast;
+    try {
+      await billingCall('upgrade', {});
+      if (toast) toast('Listo: ya tienes Growth. Los 5,000 créditos aparecen en unos segundos.', 'success');
+      closeModal();
+      setTimeout(refreshBalance, 4000);
+      setTimeout(refreshBalance, 12000);
+    } catch (err) {
+      console.error('[credits] upgrade', err);
+      if (toast) toast('No se pudo cambiar el plan: ' + (err.message || err), 'error');
       if (restore) restore(label);
       else { btn.disabled = false; btn.textContent = label; }
     }
@@ -372,6 +447,16 @@
     body.removeAttribute('style');
     body.innerHTML = acct.active ? planView(acct) : freeView(acct);
 
+    const planList = body.querySelector('#credits-plan-list');
+    if (planList) planList.addEventListener('click', (ev) => {
+      const row = ev.target.closest('.credits-plan');
+      if (!row) return;
+      selectedPlan = row.getAttribute('data-plan') === 'growth' ? 'growth' : 'starter';
+      planList.innerHTML = renderPlans();
+      body.querySelector('#credits-int-list').innerHTML = renderIntervals();
+      body.querySelector('#credits-plan-bullets').innerHTML = planBullets();
+      body.querySelector('#credits-subscribe').textContent = selectedPlan === 'growth' ? 'Activar Growth' : 'Activar Starter';
+    });
     const intList = body.querySelector('#credits-int-list');
     if (intList) intList.addEventListener('click', (ev) => {
       const row = ev.target.closest('.credits-int');
@@ -387,7 +472,9 @@
       pkgList.innerHTML = renderPackages();
     });
     const sub = body.querySelector('#credits-subscribe');
-    if (sub) sub.addEventListener('click', () => goTo(sub, 'checkout_subscription', { interval: selectedInterval }, 'Abriendo pago…'));
+    if (sub) sub.addEventListener('click', () => goTo(sub, 'checkout_subscription', { interval: selectedInterval, plan: selectedPlan }, 'Abriendo pago…'));
+    const up = body.querySelector('#credits-upgrade');
+    if (up) up.addEventListener('click', () => upgrade(up));
     const top = body.querySelector('#credits-topup');
     if (top) top.addEventListener('click', () => goTo(top, 'checkout_topup', { pack: selectedPackage }, 'Abriendo pago…'));
     const portal = body.querySelector('#credits-portal');
@@ -410,9 +497,10 @@
     const toast = global.uiHelpers && global.uiHelpers.toast;
     if (!toast) return;
     if (flag === 'success') toast('¡Listo! Tu plan Starter está activo. Los créditos del mes aparecen en unos segundos.', 'success');
+    else if (flag === 'growth') toast('¡Listo! Tu plan Growth está activo. Los créditos del mes aparecen en unos segundos.', 'success');
     else if (flag === 'topup') toast('Listo. Si pagaste con tarjeta, la recarga aparece en tu saldo en unos segundos; si elegiste OXXO o Pix, cuando se confirme el pago.', 'success');
     else if (flag === 'cancel') toast('Pago cancelado. No se hizo ningún cobro.', 'info');
-    if (flag === 'success' || flag === 'topup') {
+    if (flag === 'success' || flag === 'growth' || flag === 'topup') {
       // El webhook de Stripe suele tardar unos segundos; el realtime del chip
       // lo actualiza solo, esto es por si el canal todavía no conectó.
       setTimeout(refreshBalance, 4000);
@@ -430,6 +518,14 @@
     const { data: userData } = await client.auth.getUser();
     const user = userData && userData.user;
     if (!user) return;
+
+    // Viene de «Activar Growth» en la landing: abrir el panel con Growth.
+    let intent = null;
+    try { intent = global.localStorage.getItem(INTENT_KEY); global.localStorage.removeItem(INTENT_KEY); } catch (_) { /* sin storage */ }
+    if (intent === 'growth' && !unlimited && !(global.Workspace && global.Workspace.isInside())) {
+      selectedPlan = 'growth';
+      setTimeout(openModal, 600);
+    }
 
     // Prueba con el email de la empresa: se concede una vez, sola.
     if (!unlimited) {
