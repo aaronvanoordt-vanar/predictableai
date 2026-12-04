@@ -224,6 +224,12 @@
     return data || {};
   }
 
+  // js/clients.js pinta las tarjetas con estos datos (saldo de cada espacio y
+  // empresas vinculadas): se le avisa cada vez que cambian.
+  function notify() {
+    document.dispatchEvent(new CustomEvent('predictable:agency-data'));
+  }
+
   // ── Pintar ─────────────────────────────────────────────────────────────
   function injectCss() {
     if (document.getElementById('agency-css')) return;
@@ -232,6 +238,8 @@
     s.textContent =
       '.ag-wrap{padding:20px 24px 80px;display:flex;flex-direction:column;gap:18px;max-width:1100px}' +
       '.ag-wrap-tight{padding-top:0}' +
+      '.ag-panel{background:var(--surface);border:1px solid var(--accent,var(--border));border-radius:var(--r-lg,14px);padding:16px 18px}' +
+      '.ag-panel-h{display:flex;align-items:center;gap:8px;margin-bottom:10px;font-size:14px}.ag-panel-h .btn{margin-left:auto}' +
       '.ag-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg,14px);padding:18px}' +
       '.ag-h{font-size:15px;font-weight:700;color:var(--ink);margin:0 0 4px}' +
       '.ag-sub{font-size:12.5px;color:var(--ink-3);margin:0 0 14px;line-height:1.5}' +
@@ -285,52 +293,63 @@
     var o = state.open;
     if (!o || o.id !== w.client_id) return '';
     if (o.kind === 'settings') {
-      return '<tr><td colspan="5"><form class="ag-form" data-form="settings" data-id="' + esc(w.client_id) + '">' +
+      return '<form class="ag-form" data-form="settings" data-id="' + esc(w.client_id) + '">' +
         '<label>Tope de gasto mensual<input class="ag-in" type="number" min="1" step="1" name="monthly_cap" placeholder="Sin tope" value="' + esc(w.monthly_cap == null ? '' : w.monthly_cap) + '"></label>' +
         '<label>Avisar con saldo menor o igual a<input class="ag-in" type="number" min="0" step="1" name="low_balance_alert" placeholder="Sin alerta" value="' + esc(w.low_balance_alert == null ? '' : w.low_balance_alert) + '"></label>' +
         '<button class="btn btn-primary btn-sm" type="submit">Guardar</button>' +
         '<button class="btn btn-ghost btn-sm" type="button" data-cancel>Cancelar</button>' +
         '<div style="flex-basis:100%;font-size:11.5px;color:var(--ink-3)">El tope cuenta el mes calendario: al llegar a él, las acciones que cobran créditos se frenan en ese espacio hasta el mes siguiente. Vacío = sin tope.</div>' +
-      '</form></td></tr>';
+      '</form>';
     }
+    if (o.kind !== 'assign' && o.kind !== 'withdraw') return '';
     var assign = o.kind === 'assign';
-    return '<tr><td colspan="5"><form class="ag-form" data-form="' + (assign ? 'assign' : 'withdraw') + '" data-id="' + esc(w.client_id) + '">' +
+    return '<form class="ag-form" data-form="' + (assign ? 'assign' : 'withdraw') + '" data-id="' + esc(w.client_id) + '">' +
       '<label>' + (assign ? 'Créditos a asignar' : 'Créditos a retirar') +
         '<input class="ag-in" type="number" min="1" step="1" name="amount" required max="' + esc(assign ? (state.pool && state.pool.balance) || 0 : w.balance || 0) + '"></label>' +
       '<label style="flex:1 1 200px">Nota (opcional)<input class="ag-in" type="text" maxlength="200" name="note" placeholder="Ej. bolsa de octubre"></label>' +
       '<button class="btn btn-primary btn-sm" type="submit">' + (assign ? 'Asignar' : 'Retirar') + '</button>' +
       '<button class="btn btn-ghost btn-sm" type="button" data-cancel>Cancelar</button>' +
-    '</form></td></tr>';
+    '</form>';
   }
 
-  function renderSpaces() {
-    if (!state.spaces.length) {
-      return '<div class="ag-empty">Todavía no tienes espacios de clientes. Entra al espacio de un cliente desde <b>Clientes</b> y aparecerá aquí.</div>';
+  // Panel de créditos del cliente elegido en su tarjeta (js/clients.js).
+  // Desde el 2026-12-04 no hay tabla de espacios aparte: cada tarjeta de «Mis
+  // clientes» muestra su saldo y abre este panel con «Créditos».
+  function spaceOf(id) {
+    return state.spaces.find(function (w) { return w.client_id === id; }) || null;
+  }
+  function renderCreditsPanel() {
+    var o = state.open;
+    if (!o) return '';
+    if (o.kind === 'invite') {
+      return '<div class="ag-panel" id="ag-panel"><div class="ag-panel-h"><b>Vincular una empresa</b>' +
+        '<button class="btn btn-ghost btn-sm" type="button" data-cancel>Cerrar</button></div>' +
+        '<p class="ag-sub">Invita por correo a una empresa que ya tiene su propia cuenta de Predictable (o va a crearla) para verla y operarla desde la tuya. Ella conserva su cuenta y sus créditos, y puede quitarte el acceso cuando quiera.</p>' +
+        renderInviteForm() + '</div>';
     }
+    var w = spaceOf(o.id);
+    if (!w) return '';
     var poolUnlimited = state.pool && state.pool.unlimited;
-    var rows = state.spaces.map(function (w) {
-      var low = lowBalance(w);
-      var bal = w.unlimited ? 'Ilimitado' : fmt(w.balance);
-      var spent = fmt(w.spent_this_month) + (w.monthly_cap != null ? ' / ' + fmt(w.monthly_cap) : '');
-      var alert = w.low_balance_alert == null ? '—' : '≤ ' + fmt(w.low_balance_alert);
-      var canMove = !w.unlimited && !poolUnlimited;
-      return '<tr class="' + (low ? 'ag-row-low' : '') + '">' +
-        '<td><b>' + esc(w.client_name) + '</b>' + (low ? ' <span class="ag-chip ag-st-amber">Saldo bajo</span>' : '') +
-          (w.monthly_cap != null && Number(w.spent_this_month) >= Number(w.monthly_cap) ? ' <span class="ag-chip ag-st-red">Llegó al tope</span>' : '') + '</td>' +
-        '<td class="ag-num">' + esc(bal) + (!w.unlimited && Number(w.plan_balance) > 0 ? '<div style="font-size:11px;color:var(--ink-3)">' + fmt(w.plan_balance) + ' vencen con tu plan</div>' : '') + '</td>' +
-        '<td class="ag-num">' + esc(spent) + '</td>' +
-        '<td class="ag-num">' + esc(alert) + '</td>' +
-        '<td><div class="ag-acts">' +
-          (canMove ? '<button class="btn btn-primary btn-sm" data-act="assign" data-id="' + esc(w.client_id) + '">Asignar</button>' +
-                     '<button class="btn btn-ghost btn-sm" data-act="withdraw" data-id="' + esc(w.client_id) + '">Retirar</button>' : '') +
-          '<button class="btn btn-ghost btn-sm" data-act="settings" data-id="' + esc(w.client_id) + '">Tope y alerta</button>' +
-          '<button class="btn btn-ghost btn-sm" data-act="enter" data-id="' + esc(w.client_id) + '">Entrar →</button>' +
-        '</div></td>' +
-      '</tr>' + renderForm(w);
-    }).join('');
-    return '<div class="ag-tw"><table class="ag-t"><thead><tr>' +
-      '<th>Cliente</th><th class="ag-num">Saldo</th><th class="ag-num">Gastado este mes / tope</th><th class="ag-num">Alerta</th><th></th>' +
-      '</tr></thead><tbody>' + rows + '</tbody></table></div>';
+    var canMove = !w.unlimited && !poolUnlimited;
+    var low = lowBalance(w);
+    var bal = w.unlimited ? 'Ilimitado' : fmt(w.balance);
+    var spent = fmt(w.spent_this_month) + (w.monthly_cap != null ? ' / ' + fmt(w.monthly_cap) : '');
+    return '<div class="ag-panel" id="ag-panel"><div class="ag-panel-h"><b>' + esc(w.client_name) + '</b>' +
+        (low ? ' <span class="ag-chip ag-st-amber">Saldo bajo</span>' : '') +
+        '<button class="btn btn-ghost btn-sm" type="button" data-cancel>Cerrar</button></div>' +
+      '<div class="ag-kpis">' +
+        '<div class="ag-kpi"><b>' + esc(bal) + '</b><span>Saldo del espacio' + (!w.unlimited && Number(w.plan_balance) > 0 ? ' · ' + fmt(w.plan_balance) + ' vencen con tu plan' : '') + '</span></div>' +
+        '<div class="ag-kpi"><b>' + esc(spent) + '</b><span>Gastado este mes' + (w.monthly_cap != null ? ' / tope' : '') + '</span></div>' +
+        '<div class="ag-kpi"><b>' + esc(w.low_balance_alert == null ? '—' : '≤ ' + fmt(w.low_balance_alert)) + '</b><span>Alerta de saldo</span></div>' +
+      '</div>' +
+      '<div class="ag-acts" style="justify-content:flex-start;margin-bottom:10px">' +
+        (canMove ? '<button class="btn btn-' + (o.kind === 'assign' ? 'primary' : 'ghost') + ' btn-sm" data-act="assign" data-id="' + esc(w.client_id) + '">Asignar</button>' +
+                   '<button class="btn btn-' + (o.kind === 'withdraw' ? 'primary' : 'ghost') + ' btn-sm" data-act="withdraw" data-id="' + esc(w.client_id) + '">Retirar</button>' : '') +
+        '<button class="btn btn-' + (o.kind === 'settings' ? 'primary' : 'ghost') + ' btn-sm" data-act="settings" data-id="' + esc(w.client_id) + '">Tope y alerta</button>' +
+        '<button class="btn btn-ghost btn-sm" data-act="enter" data-id="' + esc(w.client_id) + '">Entrar →</button>' +
+      '</div>' +
+      renderForm(w) +
+    '</div>';
   }
 
   var LOG_KIND = {
@@ -393,38 +412,18 @@
       '<div style="font-size:11.5px;color:var(--ink-3);margin-top:10px">Créditos netos: lo gastado menos lo que se devolvió (por ejemplo, un email que Apollo no encontró). Los repartos entre tu cuenta y los espacios no cuentan como consumo. Las fechas van en tu hora local.</div>';
   }
 
-  var LINK_STATUS = {
-    pending:  { label: 'Pendiente', cls: 'ag-st-amber' },
-    active:   { label: 'Vinculada', cls: 'ag-st-green' },
-    declined: { label: 'Rechazó', cls: 'ag-st-gray' },
-  };
   function fmtWhen(iso) {
     return iso ? new Date(iso).toLocaleString((window.i18n ? i18n.locale() : 'es-MX'), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—';
   }
 
-  function renderLinked() {
-    var form = '<form class="ag-form" id="ag-invite-form" style="margin-bottom:14px">' +
+  function renderInviteForm() {
+    return '<form class="ag-form" id="ag-invite-form">' +
       '<label style="flex:1 1 240px">Correo de la empresa<input class="ag-in" type="email" name="email" required maxlength="254" placeholder="contacto@empresa.com"></label>' +
       '<label style="flex:1 1 180px">Nombre (opcional)<input class="ag-in" type="text" name="label" maxlength="80" placeholder="Ej. HAI Educators"></label>' +
       '<button class="btn btn-primary btn-sm" type="submit">Invitar</button>' +
+      '<button class="btn btn-ghost btn-sm" type="button" data-cancel>Cancelar</button>' +
       '<div style="flex-basis:100%;font-size:11.5px;color:var(--ink-3)">Le enviamos un correo. La empresa tiene que entrar a Predictable con ese mismo correo y aceptar; hasta entonces no tienes acceso a nada de su cuenta.</div>' +
     '</form>';
-    var rows = state.linked.map(function (l) {
-      var st = LINK_STATUS[l.status] || { label: l.status, cls: 'ag-st-gray' };
-      var name = l.member_name || l.label || l.invited_email;
-      return '<tr><td><b>' + esc(name) + '</b><div style="font-size:11.5px;color:var(--ink-3)">' + esc(l.invited_email) + '</div></td>' +
-        '<td><span class="ag-chip ' + st.cls + '">' + esc(st.label) + '</span></td>' +
-        '<td>' + esc(l.status === 'active' ? fmtWhen(l.last_entered_at) : (l.status === 'pending' ? 'Invitada ' + fmtWhen(l.created_at) : '—')) + '</td>' +
-        '<td><div class="ag-acts">' +
-          (l.status === 'active' ? '<button class="btn btn-primary btn-sm" data-link-enter="' + esc(l.id) + '">Entrar →</button>' : '') +
-          (l.status === 'pending' || l.status === 'active'
-            ? '<button class="btn btn-ghost btn-sm" data-link-revoke="' + esc(l.id) + '" data-active="' + (l.status === 'active' ? '1' : '') + '">' + (l.status === 'active' ? 'Desvincular' : 'Cancelar invitación') + '</button>' : '') +
-        '</div></td></tr>';
-    }).join('');
-    var table = state.linked.length
-      ? '<div class="ag-tw"><table class="ag-t"><thead><tr><th>Empresa</th><th>Estado</th><th>Último ingreso</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
-      : '<div class="ag-empty">Todavía no has invitado a ninguna empresa.</div>';
-    return form + table;
   }
 
   function renderMyAccess() {
@@ -503,18 +502,13 @@
     }
     if (spaces) {
       spaces.innerHTML = acc.can_open
-        ? '<div class="ag-wrap ag-wrap-tight">' +
-            '<section class="ag-card"><h3 class="ag-h">Créditos por espacio</h3>' +
-              '<p class="ag-sub">Compras una vez en tu cuenta y repartes a cada cliente. Lo que asignas sale primero de la bolsa de tu plan y vence con ella; las recargas no vencen. Si borras un cliente, su saldo vuelve a tu cuenta.</p>' +
-              renderPoolKpis() + renderSpaces() + renderLog() +
-            '</section>' +
-            '<section class="ag-card"><h3 class="ag-h">Consumo por cliente</h3>' +
+        ? '<div class="ag-wrap ag-wrap-tight">' + renderCreditsPanel() +
+            '<section class="ag-card"><h3 class="ag-h">Créditos y consumo</h3>' +
+              '<p class="ag-sub">Compras una vez en tu cuenta y repartes a cada cliente desde su tarjeta («Créditos»). Lo que asignas sale primero de la bolsa de tu plan y vence con ella; las recargas no vencen. Si borras un cliente, su saldo vuelve a tu cuenta.</p>' +
+              renderPoolKpis() + renderLog() +
+              '<h4 class="ag-h" style="font-size:13.5px;margin-top:18px">Consumo por cliente</h4>' +
               '<p class="ag-sub">Créditos que gastó cada espacio por función, para refacturar a tus clientes.</p>' +
               renderUsage() +
-            '</section>' +
-            '<section class="ag-card"><h3 class="ag-h">Empresas vinculadas</h3>' +
-              '<p class="ag-sub">Invita por correo a una empresa que ya tiene su propia cuenta de Predictable (o va a crearla) para verla y operarla desde la tuya. Ella conserva su cuenta y sus créditos, y puede quitarte el acceso cuando quiera.</p>' +
-              renderLinked() +
             '</section>' +
           '</div>'
         : '';
@@ -554,14 +548,14 @@
           });
           return;
         }
-        state.open = (state.open && state.open.id === id && state.open.kind === act) ? null : { id: id, kind: act };
+        state.open = { id: id, kind: act };
         render();
         var inp = (state.spacesRoot || root).querySelector('form[data-id="' + id + '"] input');
         if (inp) inp.focus();
       });
     });
     root.querySelectorAll('[data-cancel]').forEach(function (b) {
-      b.addEventListener('click', function () { state.open = null; render(); });
+      b.addEventListener('click', function () { state.open = null; render(); notify(); });
     });
     root.querySelectorAll('form[data-form]').forEach(function (f) {
       f.addEventListener('submit', function (ev) { ev.preventDefault(); onSubmitSpace(f); });
@@ -588,16 +582,6 @@
 
     var inv = root.querySelector('#ag-invite-form');
     if (inv) inv.addEventListener('submit', function (ev) { ev.preventDefault(); onInvite(inv); });
-    root.querySelectorAll('[data-link-enter]').forEach(function (b) {
-      b.addEventListener('click', function () { onEnterAccount(b, { link_id: b.getAttribute('data-link-enter') }); });
-    });
-    root.querySelectorAll('[data-link-revoke]').forEach(function (b) {
-      b.addEventListener('click', function () {
-        var active = b.getAttribute('data-active') === '1';
-        if (active && !global.confirm('¿Desvincular esta empresa? Dejarás de poder entrar a su cuenta.')) return;
-        revoke(b, b.getAttribute('data-link-revoke'));
-      });
-    });
     root.querySelectorAll('[data-my-revoke]').forEach(function (b) {
       b.addEventListener('click', function () {
         if (!global.confirm('¿Quitarle el acceso a ' + (b.getAttribute('data-name') || 'esta agencia') + '? Ya no podrá entrar a tu cuenta.')) return;
@@ -634,6 +618,7 @@
       state.open = null;
       await Promise.all([loadPool(), loadSpaces(), loadLog()]);
       render();
+      notify();
       if (global.credits && global.credits.refresh) global.credits.refresh();
       document.dispatchEvent(new CustomEvent('predictable:agency-spaces', { detail: state.spaces }));
     } catch (e) {
@@ -650,8 +635,10 @@
       toast(r.email_sent
         ? 'Invitación enviada a ' + r.email + '.'
         : 'Invitación creada. No pudimos enviar el correo: avísale a la empresa que entre a Predictable con ' + r.email + ' y la acepte.', r.email_sent ? 'success' : 'info');
+      state.open = null;
       await loadLinked();
       render();
+      notify();
     } catch (e) {
       btn.disabled = false;
       toast(e.message || String(e), 'error');
@@ -678,6 +665,7 @@
     if (r.error) { btn.disabled = false; toast('No se pudo completar: ' + r.error.message, 'error'); return; }
     await Promise.all([loadLinked(), loadMyAccess()]);
     render();
+    notify();
   }
 
   async function respond(btn, id, accept) {
@@ -800,7 +788,19 @@
       jobs.push(loadPool(), loadSpaces(), loadLog(), loadUsage(), loadLinked());
     }
     try { await Promise.all(jobs); } catch (e) { toast('No se pudieron cargar los espacios: ' + (e.message || e), 'error'); }
+    state.loaded = true;
     render();
+    notify();
+  }
+
+  function openPanel(id, kind) {
+    state.open = { id: id, kind: kind };
+    render();
+    notify();
+    var panel = document.getElementById('ag-panel');
+    if (panel && panel.scrollIntoView) panel.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    var inp = panel && panel.querySelector('input');
+    if (inp) setTimeout(function () { inp.focus(); }, 250);
   }
 
   // Aviso de invitaciones pendientes (la entrada del menú y sus pestañas las
@@ -821,6 +821,21 @@
 
   global.Agency = {
     show: show,
+    data: function () {
+      return { loaded: !!state.loaded, access: state.access || {}, pool: state.pool, spaces: state.spaces, linked: state.linked, open: state.open };
+    },
+    openCredits: function (clientId) {
+      var w = spaceOf(clientId);
+      var movable = w && !w.unlimited && !(state.pool && state.pool.unlimited);
+      openPanel(clientId, movable ? 'assign' : 'settings');
+    },
+    openInvite: function () { openPanel(null, 'invite'); },
+    enterLinked: function (btn, linkId) { return onEnterAccount(btn, { link_id: linkId }); },
+    revokeLink: function (btn, linkId, active) {
+      if (active && !global.confirm('¿Desvincular esta empresa? Dejarás de poder entrar a su cuenta.')) return;
+      if (!active && !global.confirm('¿Cancelar la invitación?')) return;
+      return revoke(btn, linkId);
+    },
     ensureCss: injectCss,
     getAccess: loadAccess,
     _test: { summarizeUsage: summarizeUsage, usageCsv: usageCsv, usageCategory: usageCategory },
