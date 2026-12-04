@@ -5420,7 +5420,10 @@
     tabId = normalizeTab(tabId);
     // Click the matching sidebar item (not just switchTab) so the sidebar's
     // active-item highlight stays in sync with the pane actually shown.
-    var navItem = document.querySelector('.nav-item[data-pros-tab="' + tabId + '"]');
+    // Canales y Bandeja comparten data-pros-tab="campanas" con su propia
+    // data-pros-view: se elige el ítem sin vista (Campañas), no el primero.
+    var navItem = document.querySelector('.nav-item[data-pros-tab="' + tabId + '"]:not([data-pros-view])') ||
+      document.querySelector('.nav-item[data-pros-tab="' + tabId + '"]');
     if (navItem) navItem.click(); else switchTab(tabId);
   }
 
