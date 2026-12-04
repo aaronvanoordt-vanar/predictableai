@@ -95,7 +95,7 @@ html[data-theme="dark"] body::after {
 /* ── Superficies de vidrio (shell + módulos) ──────────────────────────── */
 .card, .stat-card, .chart-card, .table-card, .settings-card, .ih-card, .insight-card, .sk-card,
 [class$="-card"], [class*="-card "],
-.logout-modal, .ux-cmdk-panel, .user-dropdown, .miforms-popup-card, .ctxgate-nav-banner {
+.logout-modal, .ux-cmdk-panel, .user-dropdown, .ctxgate-nav-banner {
   background: var(--surface);
   border: 1px solid var(--glass-edge);
   box-shadow: inset 0 1px 0 var(--glass-hi), var(--glass-shadow);
@@ -109,7 +109,7 @@ html[data-theme="dark"] .card:hover, html[data-theme="dark"] .stat-card:hover, h
   box-shadow: inset 0 1px 0 rgba(255,255,255,.28), var(--glass-shadow-lg);
 }
 /* Superficies que flotan sobre contenido: sí necesitan desenfoque real */
-.logout-modal, .ux-cmdk-panel, .user-dropdown, .miforms-popup-card, .cmp-modal, .lic-modal {
+.logout-modal, .ux-cmdk-panel, .user-dropdown, .cmp-modal, .lic-modal {
   -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur);
   box-shadow: inset 0 1px 0 var(--glass-hi), var(--glass-shadow-lg);
   border-radius: var(--r-xl);
@@ -159,7 +159,7 @@ html[data-theme="dark"] .card:hover, html[data-theme="dark"] .stat-card:hover, h
 /* Densidad vertical: 13 ítems + 4 grupos + pie con créditos deben caber en 900 px de alto */
 .sidebar-nav { padding-bottom: 6px; -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 18px), transparent); }
 .sidebar-footer .theme-toggle { margin: 6px 12px 4px; }
-#tour-launcher, #miforms-launcher { margin-bottom: 0; }
+#tour-launcher, #brand-launcher-slot { margin-bottom: 0; }
 .nav-item.active { color: var(--ink); font-weight: 600; }
 .nav-item.active::before { display: none; }
 .nav-glider { background: var(--surface-raised); box-shadow: inset 0 1px 0 var(--glass-hi), 0 1px 3px rgba(10,10,15,.08); border-radius: 10px; }
@@ -242,7 +242,7 @@ html[data-rail="1"] .user-dropdown { left: calc(var(--rail-w) + 6px); right: aut
 .btn { border-radius: 999px; padding: 8px 16px; font-size: 13px; font-weight: 600; letter-spacing: -.005em; }
 .btn-sm, .btn.sm { padding: 6px 12px; font-size: 12px; }
 .btn-primary,
-.settings-btn-primary, .ctxgate-btn, .ihx-btn-generate, .hub-unlock-btn, .miforms-popup-cta, .ccx-confirm-btn {
+.settings-btn-primary, .ctxgate-btn, .ihx-btn-generate, .hub-unlock-btn, .ccx-confirm-btn {
   background: var(--grad-ai) !important; background-image: var(--grad-ai) !important; color: #fff !important; border: 0 !important;
   box-shadow: inset 0 1px 0 rgba(255,255,255,.35), 0 8px 22px -8px rgba(31,75,255,.6) !important;
 }

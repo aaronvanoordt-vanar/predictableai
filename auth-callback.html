@@ -95,9 +95,6 @@
         console.warn('[auth-callback] perfil sin respuesta, entrando a la app', e);
       }
 
-      // /miforms/ (Hub calibration survey) is optional — it's offered as a
-      // dismissible popup with a credit reward inside the app, not a gate
-      // blocking entry. See js/miforms-prompt.js.
       window.location.replace(window.APP_URL || './index.html');
     } catch (e) {
       clearTimeout(slowTimer);

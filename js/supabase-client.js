@@ -71,7 +71,7 @@
           const k = localStorage.key(i);
           if (!k) continue;
           if (k.startsWith('sb-') || k === 'predictable_brand' || k === 'predictable_tour_v1' ||
-              k === 'px_ai_engines' || k.startsWith('predictable_miforms_popup_seen')) doomed.push(k);
+              k === 'px_ai_engines') doomed.push(k);
         }
         doomed.forEach((k) => localStorage.removeItem(k));
       } catch (e) { /* almacenamiento bloqueado */ }

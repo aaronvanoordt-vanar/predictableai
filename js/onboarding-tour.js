@@ -20,7 +20,7 @@
     // hasta completarlo (js/context-gate.js): mandar al usuario al hub como
     // primer paso lo dejaría chocando contra el overlay.
     // Sin "créditos por paso": ningún RPC los otorgaba (el único bono real es
-    // el de marca / miforms, que revalida el servidor) y la lista prometía
+    // el de marca, que revalida el servidor) y la lista prometía
     // 175 y el cierre 200. Regla del producto: nada inventado.
     { id: 's2', title: 'Completa el contexto de tu empresa', desc: 'Quién eres y a quién le vendes. Desbloquea el resto de la plataforma.', page: 'mi-research', icon: 'grid' },
     { id: 's1', title: 'Explora tu Intelligence Hub', desc: 'Conoce los informes que tus agentes generan a diario.', page: 'mi-dashboard', icon: 'chart' },
