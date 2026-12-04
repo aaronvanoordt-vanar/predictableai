@@ -57,7 +57,10 @@ function corsHeaders(origin: string) {
   return {
     "Access-Control-Allow-Origin": origin,
     "Access-Control-Allow-Methods": "POST, OPTIONS",
-    "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    // apikey y x-client-info los manda el navegador (js/credits.js, supabase-js):
+    // sin ellos el preflight falla y el pago muestra «Failed to fetch».
+    "Access-Control-Allow-Headers": "Content-Type, Authorization, apikey, x-client-info",
+    "Vary": "Origin",
   };
 }
 

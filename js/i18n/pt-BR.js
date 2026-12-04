@@ -311,6 +311,7 @@ window.I18N_DICTS['pt-BR'] = {
   "Interfaz": "Interface",
   "Sidebar": "Barra lateral",
   "cerrar sesión salir logout": "sair encerrar sessão logout",
+  "No pudimos conectar con el servidor de pagos. Revisa tu conexión e inténtalo de nuevo.": "Não conseguimos conectar com o servidor de pagamentos. Verifique sua conexão e tente novamente.",
   "No se pudo abrir el pago: {0}": "Não foi possível abrir o pagamento: {0}",
   "Créditos insuficientes.{0} Activa tu plan o recarga para continuar.": "Créditos insuficientes.{0} Ative seu plano ou faça uma recarga para continuar.",
   "al mes": "por mês",
