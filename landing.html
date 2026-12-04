@@ -35,8 +35,15 @@
    → Latam → para quién → comparación → origen (línea de tiempo) → precios
    (Growth recomendado) → preguntas → CTA final.
 
+   2026-12-04 (decisión del dueño): Growth deja de ser un servicio asistido
+   con reuniones por contrato y pasa a ser un plan de software más grande
+   (297 USD/mes o 2,844 USD/año, 5,000 créditos/mes; precio por confirmar).
+   El trabajo hecho por un equipo lo vende Vanar (vanarsi.com), no
+   Predictable: una línea bajo los planes lleva allá.
+
    CTAs (decisión del dueño): Prueba → auth.html?mode=signup; Starter →
-   agendar demo por WhatsApp; Growth → conversar por WhatsApp. Precios
+   agendar demo por WhatsApp; Growth → «Activar Growth» por WhatsApp (aún no
+   hay Checkout de Growth: se activa a mano, provider = 'manual'). Precios
    espejo de _shared/billing-plans.ts.
 
    Textos en español; i18n.js los traduce con js/i18n/en.js y js/i18n/pt-BR.js
@@ -674,12 +681,8 @@ h1, h2, h3 { margin: 0; letter-spacing: -.035em; }
 .plan.featured.glass-dark { box-shadow: inset 0 1px 0 rgba(255,255,255,.2), 0 0 0 1px rgba(124,155,255,.35), 0 40px 90px -30px rgba(31,75,255,.65); }
 .plan.glass-dark .desc, .plan.glass-dark .price small, .plan.glass-dark .cta-note { color: rgba(255,255,255,.7); }
 .plan.glass-dark li::before { color: #7CE0B0; }
-.promise { margin: 0 0 22px; padding: 16px 18px; border-radius: 18px; background: linear-gradient(140deg, rgba(31,75,255,.35), rgba(110,92,245,.3)); border: 1px solid rgba(255,255,255,.18); box-shadow: inset 0 1px 0 rgba(255,255,255,.25); }
-.promise b { display: block; font-size: 17px; letter-spacing: -.015em; line-height: 1.3; }
-.promise p { margin: 6px 0 0; font-size: 13.5px; color: rgba(255,255,255,.78); line-height: 1.5; }
-.you-do { display: flex; gap: 8px; flex-wrap: wrap; margin: -6px 0 22px; }
-.you-do span { font-size: 12.5px; padding: 5px 10px; border-radius: 999px; background: rgba(255,255,255,.08); border: 1px solid rgba(255,255,255,.14); color: rgba(255,255,255,.8); }
-.you-do span s { text-decoration-color: rgba(255,255,255,.6); }
+.plans-vanar { margin: 18px 0 0; text-align: center; font-size: 14.5px; color: var(--ink-3); }
+.plans-vanar a { color: var(--ink); font-weight: 600; white-space: nowrap; }
 .plans-foot { margin-top: 22px; padding: 20px 24px; font-size: 14px; color: var(--ink-3); display: grid; grid-template-columns: 1fr 1fr; gap: 20px; }
 .plans-foot b { color: var(--ink); }
 @media (max-width: 1060px) { .plans { grid-template-columns: 1fr; } .plan.featured { transform: none; order: -1; } .plans-foot { grid-template-columns: 1fr; } }
@@ -1378,7 +1381,7 @@ footer { padding: 0 0 40px; }
     </div>
     <div class="why-row">
       <div class="why-mini glass reveal"><b>Hecho para Latam</b><span>WhatsApp nativo, teléfonos en el formato de cada país y registros públicos de la región.</span></div>
-      <div class="why-mini glass reveal"><b>Pagas por resultado</b><span>Solo pagas por dato encontrado, y con Growth nos comprometemos por contrato a reuniones calificadas.</span></div>
+      <div class="why-mini glass reveal"><b>Pagas por resultado</b><span>Solo pagas por dato encontrado, y ves cuánto cuesta cada acción antes de hacerla.</span></div>
       <div class="why-mini glass reveal"><b>Con cinco años de oficio</b><span>El método de Eleva: más de 1,000 reuniones calificadas agendadas para más de 50 empresas B2B.</span></div>
     </div>
   </div>
@@ -1464,8 +1467,8 @@ footer { padding: 0 0 40px; }
   <div class="container">
     <div class="sec-head reveal">
       <span class="chip"><span class="ci"><svg><use href="#i-tag"/></svg></span>Precios</span>
-      <h2 class="h2">Úsala tú, o deja que la operemos por ti.</h2>
-      <p class="lead">Empieza gratis con tu propia empresa. Si prefieres no hacer nada, con Growth nos comprometemos por contrato a entregarte reuniones calificadas.</p>
+      <h2 class="h2">Elige el plan según tu volumen.</h2>
+      <p class="lead">Empieza gratis con tu propia empresa y sube de plan cuando necesites más créditos y más señales.</p>
       <div class="bill-toggle glass" role="group" aria-label="Facturación">
         <button type="button" class="on" data-bill="monthly" aria-pressed="true">Mensual</button>
         <button type="button" data-bill="yearly" aria-pressed="false">Anual <em>-20%</em></button>
@@ -1507,30 +1510,26 @@ footer { padding: 0 0 40px; }
         </div>
       </article>
       <article class="plan featured glass glass-dark glass-lg reveal">
-        <div class="tag"><span class="chip sm on-dark"><span class="ci"><svg><use href="#i-users"/></svg></span>Growth · Servicio asistido</span><span class="badge">Recomendado</span></div>
+        <div class="tag"><span class="chip sm on-dark"><span class="ci"><svg><use href="#i-chart"/></svg></span>Growth</span><span class="badge">Recomendado</span></div>
         <h3>Growth</h3>
-        <div class="price">1,500 <small>USD/mes</small></div>
-        <p class="desc">Nuestro equipo hace todo el trabajo. Tu equipo solo llega a las reuniones.</p>
-        <div class="promise">
-          <b>Reuniones calificadas comprometidas por contrato, cada mes.</b>
-          <p>Acordamos contigo un número de reuniones al mes según tu mercado y queda en el contrato.</p>
-        </div>
-        <div class="you-do"><span>Sin armar listas</span><span>Sin escribir mensajes</span><span>Sin configurar canales</span></div>
+        <div class="price"><span data-bill-price data-monthly="297" data-yearly="237">297</span> <small>USD/mes</small></div>
+        <p class="desc" data-bill-desc data-monthly="Para equipos que prospectan con más volumen y más señales." data-yearly="2,844 USD al año. Para equipos que prospectan con más volumen y más señales.">Para equipos que prospectan con más volumen y más señales.</p>
         <ul>
-          <li>Estrategia, listas, mensajes, cadencias y seguimiento a cargo de nuestro equipo</li>
-          <li>Cada reunión llega con el brief del lead y por qué ahora</li>
-          <li>Toda la plataforma incluida: ves cada envío y cada respuesta</li>
-          <li>Revisión mensual de resultados con tu equipo</li>
-          <li>Más usuarios, más volumen y hasta 15 detectores</li>
+          <li>5,000 créditos cada mes: ~500 leads con email, 3 mensajes IA y campaña</li>
+          <li>Todo lo de Starter, con recargas cuando las necesites</li>
+          <li>Radar con hasta 15 detectores activos</li>
+          <li>Intelligence Hub automático: diario, semanal y mensual</li>
+          <li>Plan del Radar y playbook de outbound que se actualizan solos</li>
         </ul>
         <div class="cta-wrap">
-          <a class="btn light block" data-wa="growth" href="https://wa.me/51945327636?text=Hola%2C%20quiero%20conversar%20sobre%20el%20plan%20Growth%20de%20Predictable%20AI" target="_blank" rel="noopener"><svg style="color:var(--wa)"><use href="#i-wa"/></svg>Conversar por WhatsApp</a>
+          <a class="btn light block" data-wa="growth" href="https://wa.me/51945327636?text=Hola%2C%20quiero%20activar%20el%20plan%20Growth%20de%20Predictable%20AI" target="_blank" rel="noopener"><svg style="color:var(--wa)"><use href="#i-wa"/></svg>Activar Growth</a>
           <span class="cta-note">Te responde una persona del equipo</span>
         </div>
       </article>
     </div>
+    <p class="plans-vanar reveal">¿Prefieres que un equipo lo opere por ti? Eso lo hace Vanar, nuestro brazo comercial. <a href="https://vanarsi.com" target="_blank" rel="noopener">Conoce Vanar →</a></p>
     <div class="plans-foot glass reveal">
-      <p style="margin:0"><b>Sin permanencia.</b> Starter se paga con tarjeta (Stripe, en USD) y se cancela cuando quieras. Los créditos del plan se renuevan cada mes; las recargas no vencen.</p>
+      <p style="margin:0"><b>Sin permanencia.</b> Starter se paga con tarjeta (Stripe, en USD) y se cancela cuando quieras; Growth lo activamos contigo por WhatsApp. Los créditos del plan se renuevan cada mes; las recargas no vencen.</p>
       <p style="margin:0"><b>Los datos ya vienen integrados.</b> No conectas ninguna base de datos: buscas y enriqueces desde el primer día. Solo conectas tu correo, tu WhatsApp Business y tu LinkedIn, y si no los tienes, te guiamos para crearlos en minutos.</p>
     </div>
   </div>
@@ -1545,7 +1544,7 @@ footer { padding: 0 0 40px; }
     </div>
     <div class="faq">
       <details class="glass reveal"><summary>¿Qué incluye la prueba gratis?</summary><p>300 créditos por 30 días si te registras con el email de tu empresa, o 100 sin vencimiento con un email personal. No pedimos tarjeta. Con eso configuras tu contexto, recibes tu análisis de mercado, activas tu primer detector del Radar y lanzas tu primera campaña.</p></details>
-      <details class="glass reveal"><summary>¿Cuál es la diferencia entre Starter y Growth?</summary><p>Con Starter tu equipo usa la plataforma. Con Growth nos comprometemos por contrato a un número de reuniones calificadas al mes y nuestro equipo hace todo el trabajo: estrategia, listas, mensajes, cadencias y seguimiento. Tu equipo solo llega a la reunión.</p></details>
+      <details class="glass reveal"><summary>¿Cuál es la diferencia entre Starter y Growth?</summary><p>Las dos son la misma plataforma y la opera tu equipo. Growth trae 5,000 créditos al mes en vez de 1,500, hasta 15 detectores del Radar activos en vez de 5 y el Intelligence Hub también a diario. Si prefieres que un equipo lo opere por ti, eso lo hace Vanar, nuestro brazo comercial.</p></details>
       <details class="glass reveal"><summary>¿De dónde salen los datos de contacto?</summary><p>De varias bases de datos consultadas en cascada: si una no encuentra el email o el móvil, seguimos con la siguiente. Verificamos cada email, normalizamos cada teléfono al formato de su país y solo cobramos por dato encontrado.</p></details>
       <details class="glass reveal"><summary>¿Tengo que conectar mi propia base de datos?</summary><p>No. Las bases de datos de contacto ya vienen integradas en la plataforma y solo pagas por dato encontrado, con tus créditos. Lo único que conectas son tus canales de envío: tu correo, tu WhatsApp Business y tu LinkedIn.</p></details>
       <details class="glass reveal"><summary>¿Reemplaza a mi CRM?</summary><p>Puede hacerlo: incluye oportunidades, cuentas y tareas. Si ya usas HubSpot, Pipedrive, Salesforce, Zoho, Kommo, Bitrix24 o RD Station, Predictable AI se conecta y sincroniza en lugar de duplicar.</p></details>
@@ -1571,7 +1570,7 @@ footer { padding: 0 0 40px; }
       <div class="final-ctas">
         <a class="main" href="auth.html?mode=signup"><small>Prueba</small><b>Empieza gratis →</b></a>
         <a href="https://wa.me/51945327636?text=Hola%2C%20quiero%20agendar%20una%20demo%20del%20plan%20Starter%20de%20Predictable%20AI" target="_blank" rel="noopener"><small>Starter</small><b>Agendar una demo →</b></a>
-        <a href="https://wa.me/51945327636?text=Hola%2C%20quiero%20conversar%20sobre%20el%20plan%20Growth%20de%20Predictable%20AI" target="_blank" rel="noopener"><small>Growth</small><b>Conversar por WhatsApp →</b></a>
+        <a href="https://wa.me/51945327636?text=Hola%2C%20quiero%20activar%20el%20plan%20Growth%20de%20Predictable%20AI" target="_blank" rel="noopener"><small>Growth</small><b>Activar Growth →</b></a>
       </div>
     </div>
   </div>
@@ -2454,7 +2453,7 @@ footer { padding: 0 0 40px; }
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape') setMenu(false); });
   }
 
-  // ── Facturación mensual / anual (Starter: 97 USD/mes o 924 USD/año = 77/mes; _shared/billing-plans.ts)
+  // ── Facturación mensual / anual (Starter: 97 USD/mes o 924 USD/año = 77/mes; Growth: 297 o 2,844/año = 237/mes; _shared/billing-plans.ts)
   $$(document, '.bill-toggle button').forEach(function (btn) {
     btn.addEventListener('click', function () {
       var mode = btn.getAttribute('data-bill');

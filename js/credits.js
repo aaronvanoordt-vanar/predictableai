@@ -281,7 +281,7 @@
   function planView(acct) {
     const sub = acct.sub || {};
     const manual = sub.provider === 'manual';
-    const name = sub.plan === 'growth' ? 'Growth (servicio asistido)' : 'Starter';
+    const name = sub.plan === 'growth' ? 'Growth' : 'Starter';
     const interval = sub.billing_interval === 'year' ? 'anual' : 'mensual';
     const topups = Math.max(0, acct.balance - acct.planBalance);
     let status = '';
