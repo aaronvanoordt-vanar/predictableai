@@ -8,6 +8,8 @@
  */
 window.I18N_DICTS = window.I18N_DICTS || {};
 window.I18N_DICTS.en = Object.assign(window.I18N_DICTS.en || {}, {
+  "Facturación mínima (USD)": "Minimum revenue (USD)",
+  "Facturación máxima (USD)": "Maximum revenue (USD)",
   // Prospección — Facturación anual (2026-12-04)
   "Limpiar facturación anual": "Clear annual revenue",
   "Limpiar año de fundación": "Clear year founded",
