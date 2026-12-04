@@ -8,6 +8,19 @@
  */
 window.I18N_DICTS = window.I18N_DICTS || {};
 window.I18N_DICTS.en = Object.assign(window.I18N_DICTS.en || {}, {
+  // Listas — menú de selección (2026-12-04)
+  "Seleccionar contactos": "Select contacts",
+  "Seleccionar todos ({0})": "Select all ({0})",
+  "Seleccionar los {0} que coinciden": "Select the {0} matching",
+  "Seleccionar los primeros": "Select the first",
+  "Seleccionar": "Select",
+  "De {0} contactos, en el orden de la tabla.": "Out of {0} contacts, in table order.",
+  "Quitar selección ({0})": "Clear selection ({0})",
+  "{0} seleccionados": "{0} selected",
+  "{0} seleccionado": "{0} selected",
+  "Escribe cuántos contactos quieres seleccionar.": "Enter how many contacts you want to select.",
+  "Seleccionar todos, los primeros N o quitar la selección": "Select all, the first N, or clear the selection",
+  "Opciones de selección": "Selection options",
   // Personas — Crecimiento y equipo (2026-12-04)
   "Limpiar crecimiento y equipo": "Clear growth and team",
   "Limpiar industria y keywords": "Clear industry and keywords",
