@@ -196,8 +196,8 @@
     h += '<div class="crm-table-wrap"><table class="crm-table"><thead><tr><th>Responsable</th><th class="num">Abiertas</th><th class="num">Pipeline</th><th class="num">Ponderado</th><th class="num">Ganadas</th><th class="num">Ganado</th><th class="num">Tasa de cierre</th><th class="num">Pasos vencidos</th></tr></thead><tbody>';
     rows.forEach(function (r) {
       var p = c.personById(r.owner_id);
-      var name = r.owner_id === s.me.id ? 'Tú' : (p && p.full_name) || r.owner_name || 'Sin responsable';
-      h += '<tr><td>' + c.avatar(name === 'Tú' ? (s.me.name || 'Tú') : name, name) + ' ' + esc(name) + '</td><td class="num">' + r.open_count + '</td><td class="num">' + esc(c.money(r.open_amount, cur, true)) +
+      var name = r.owner_id === s.me.id ? 'Yo' : (p && p.full_name) || r.owner_name || 'Sin responsable';
+      h += '<tr><td>' + c.avatar(name === 'Yo' ? (s.me.name || 'Yo') : name, name) + ' ' + esc(name) + '</td><td class="num">' + r.open_count + '</td><td class="num">' + esc(c.money(r.open_amount, cur, true)) +
         '</td><td class="num">' + esc(c.money(r.weighted, cur, true)) + '</td><td class="num">' + r.won_count + '</td><td class="num">' + esc(c.money(r.won_amount, cur, true)) +
         '</td><td class="num">' + esc(pct(r.win_rate)) + '</td><td class="num' + (r.overdue_steps ? ' crm-late' : '') + '">' + r.overdue_steps + '</td></tr>';
     });
@@ -293,7 +293,7 @@
 
     // Por responsable, mes actual.
     var mk = months[0];
-    var people = s.people.length ? s.people : [{ user_id: s.me.id, full_name: s.me.name || 'Tú', is_me: true }];
+    var people = s.people.length ? s.people : [{ user_id: s.me.id, full_name: s.me.name || 'Yo', is_me: true }];
     if (s.owner === 'me') people = people.filter(function (p) { return p.user_id === s.me.id; });
     else if (s.owner) people = people.filter(function (p) { return p.user_id === s.owner; });
     h += '<section class="crm-panel"><h3>Este mes por persona<span class="crm-grow"></span>' + (s.pro ? '<button type="button" class="crm-link crm-add" data-act="quota">Fijar cuota</button>' : '') + '</h3>';
@@ -305,7 +305,7 @@
       var qa = q && q.currency === cur ? Number(q.amount) : null;
       var att = qa ? Math.round((r.won + r.commit) / qa * 1000) / 10 : null;
       var canSet = s.pro && (p.user_id === s.me.id || s.isManager);
-      h += '<tr><td>' + esc(p.is_me ? (p.full_name ? p.full_name + ' (tú)' : 'Tú') : p.full_name) + '</td><td class="num">' + (qa ? esc(c.money(qa, cur)) : q ? '<span class="crm-muted">' + esc(c.money(q.amount, q.currency)) + '</span>' : '<span class="crm-muted">—</span>') +
+      h += '<tr><td>' + esc(p.is_me ? (p.full_name ? p.full_name + ' (tú)' : 'Yo') : p.full_name) + '</td><td class="num">' + (qa ? esc(c.money(qa, cur)) : q ? '<span class="crm-muted">' + esc(c.money(q.amount, q.currency)) + '</span>' : '<span class="crm-muted">—</span>') +
         '</td><td class="num">' + esc(c.money(r.won, cur)) + '</td><td class="num">' + esc(c.money(r.commit, cur)) + '</td><td class="num">' + esc(c.money(r.best_case, cur)) +
         '</td><td class="num">' + (att != null ? '<span class="crm-meter" aria-hidden="true"><span style="width:' + Math.min(100, att) + '%"></span></span> ' + esc(pct(att)) : '<span class="crm-muted">Sin cuota</span>') + '</td>' +
         '<td>' + (canSet ? '<button type="button" class="btn btn-ghost btn-sm" data-act="quota" data-user="' + esc(p.user_id) + '" data-month="' + esc(mk) + '">Cuota</button>' : '') + '</td></tr>';

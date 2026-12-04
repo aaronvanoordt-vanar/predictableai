@@ -80,7 +80,7 @@
   ];
   var PRIORITIES = [
     { key: 'low', label: 'Baja' },
-    { key: 'medium', label: 'Media' },
+    { key: 'medium', label: 'Normal' },
     { key: 'high', label: 'Alta' },
   ];
   var ACTIVITY_KINDS = [
@@ -95,7 +95,7 @@
   ];
   var OUTCOMES = { positive: 'Positivo', neutral: 'Neutral', negative: 'Negativo', no_answer: 'No contestó' };
   var SOURCE_LABEL = { manual: 'A mano', reply: 'Respuesta', meeting: 'Reunión', radar: 'Radar', api: 'API', integration: 'Integración' };
-  var CHANGED_BY = { user: 'Tú', coach: 'AI Sales Coach', api: 'API', integration: 'Integración' };
+  var CHANGED_BY = { user: 'A mano', coach: 'AI Sales Coach', api: 'API', integration: 'Integración' };
   var SUGGEST_STATUS = {
     reunion_tomada: { label: 'Reunión tomada', tone: 'jade', stage: 'meeting_held', source: 'meeting' },
     reunion_agendada: { label: 'Reunión agendada', tone: 'teal', stage: 'meeting_scheduled', source: 'reply' },
@@ -265,7 +265,7 @@
   function personById(id) { for (var i = 0; i < state.people.length; i++) if (state.people[i].user_id === id) return state.people[i]; return null; }
   function ownerLabel(o) {
     var id = ownerId(o);
-    if (id === state.me.id) return 'Tú';
+    if (id === state.me.id) return 'Yo';
     var p = personById(id);
     return (p && p.full_name) || o.owner_name || '';
   }
@@ -273,9 +273,9 @@
   function canWrite(o) { return !!o && (o.user_id === state.me.id || ownerId(o) === state.me.id || state.isManager); }
   function avatar(name, title) { return '<span class="crm-av" title="' + esc(title || name) + '" aria-hidden="true">' + esc(initials(name)) + '</span>'; }
   function peopleOptions(sel, allowEmpty) {
-    var list = state.people.length ? state.people : [{ user_id: state.me.id, full_name: state.me.name || 'Tú', is_me: true }];
+    var list = state.people.length ? state.people : [{ user_id: state.me.id, full_name: state.me.name || 'Yo', is_me: true }];
     return (allowEmpty ? '<option value="">—</option>' : '') + list.map(function (p) {
-      return '<option value="' + esc(p.user_id) + '"' + (p.user_id === sel ? ' selected' : '') + '>' + esc(p.is_me ? (p.full_name ? p.full_name + ' (tú)' : 'Tú') : p.full_name) + '</option>';
+      return '<option value="' + esc(p.user_id) + '"' + (p.user_id === sel ? ' selected' : '') + '>' + esc(p.is_me ? (p.full_name ? p.full_name + ' (tú)' : 'Yo') : p.full_name) + '</option>';
     }).join('');
   }
   function ownerFilterOk(o) {
@@ -1440,7 +1440,7 @@
     var owner = ownerLabel(o);
     return '<article class="crm-card' + (o.priority === 'high' ? ' crm-card-hot' : '') + '" draggable="' + (canWrite(o) ? 'true' : 'false') + '" data-drag="' + esc(o.id) + '">' +
       '<button type="button" class="crm-card-main" data-act="open-opp" data-id="' + esc(o.id) + '">' +
-        '<span class="crm-card-top"><span class="crm-card-t">' + esc(o.name) + '</span>' + (owner && hasTeam() ? avatar(owner === 'Tú' ? (state.me.name || 'Tú') : owner, owner) : '') + '</span>' +
+        '<span class="crm-card-top"><span class="crm-card-t">' + esc(o.name) + '</span>' + (owner && hasTeam() ? avatar(owner === 'Yo' ? (state.me.name || 'Yo') : owner, owner) : '') + '</span>' +
         (o.company ? '<span class="crm-card-co">' + esc(o.company.name) + '</span>' : '') +
         (o.amount != null ? '<span class="crm-card-amt">' + esc(money(o.amount, o.currency)) + '</span>' : '') +
         (o.next_step ? '<span class="crm-card-step' + (stepLate ? ' crm-late' : '') + '">→ ' + esc(o.next_step) + (o.next_step_at ? ' · ' + esc(fmtDate(o.next_step_at)) : '') + '</span>' :
@@ -2046,7 +2046,7 @@
     var q = quotaFor(who, month);
     var canOthers = state.isManager && hasTeam();
     return '<form data-form="quota"><h2 id="crm-modal-t">Cuota de ingresos</h2><p class="crm-muted">La cuota mensual se compara con lo ganado y lo comprometido en el Pronóstico. ' + (canOthers ? 'Como director, puedes fijar la de tu equipo.' : 'Puedes fijar la tuya; tu director también puede hacerlo.') + '</p><div class="crm-form">' +
-      field('Persona', canOthers ? '<select class="crm-input" name="user_id">' + peopleOptions(who) + '</select>' : '<input class="crm-input" value="' + esc(state.me.name || 'Tú') + '" disabled><input type="hidden" name="user_id" value="' + esc(state.me.id) + '">') +
+      field('Persona', canOthers ? '<select class="crm-input" name="user_id">' + peopleOptions(who) + '</select>' : '<input class="crm-input" value="' + esc(state.me.name || 'Yo') + '" disabled><input type="hidden" name="user_id" value="' + esc(state.me.id) + '">') +
       field('Mes', input('month', month, ' type="month" required')) +
       field('Monto', input('amount', q ? q.amount : '', ' type="number" min="0" step="0.01" placeholder="Vacío = quitar la cuota"')) +
       field('Moneda', '<select class="crm-input" name="currency">' + CURRENCIES.map(function (c) { return '<option' + (c === ((q && q.currency) || state.currency || state.lastCurrency) ? ' selected' : '') + '>' + c + '</option>'; }).join('') + '</select>') +
@@ -2071,7 +2071,7 @@
         '<input class="crm-input" name="stage_name" value="' + esc(s.name) + '" maxlength="60" aria-label="Nombre de la etapa">' +
         '<label class="crm-prob"><input class="crm-input" name="stage_prob" type="number" min="0" max="100" value="' + esc(s.probability) + '" aria-label="Probabilidad"' + (fixed ? ' readonly' : '') + '><span>%</span></label>' +
         (fixed ? pill(s.kind === 'won' ? 'Ganada' : 'Perdida', s.kind === 'won' ? 'jade' : 'red')
-          : '<span class="crm-stage-btns"><button type="button" class="btn btn-ghost btn-sm" data-act="stage-up" aria-label="Subir">↑</button><button type="button" class="btn btn-ghost btn-sm" data-act="stage-down" aria-label="Bajar">↓</button>' +
+          : '<span class="crm-stage-btns"><button type="button" class="btn btn-ghost btn-sm" data-act="stage-up" aria-label="Subir etapa">↑</button><button type="button" class="btn btn-ghost btn-sm" data-act="stage-down" aria-label="Bajar etapa">↓</button>' +
             (s.id ? '<button type="button" class="btn btn-ghost btn-sm crm-danger" data-act="stage-del" data-id="' + esc(s.id) + '" aria-label="Borrar etapa">Borrar</button>' : '') + '</span>') +
         (s.auto_key ? '<span class="crm-muted crm-block crm-stage-note">' + (s.auto_key === 'meeting_held' ? 'El AI Sales Coach mueve aquí las oportunidades al cerrar una reunión.' : 'Las sugerencias de reunión agendada empiezan aquí.') + '</span>' : '') +
         '</li>';
