@@ -336,6 +336,15 @@
       '.cl-card-body{padding:12px 14px;display:flex;flex-direction:column;gap:6px}',
       '.cl-card-enter{align-self:flex-start;margin-top:4px;border:1px solid var(--hair-3);background:transparent;color:var(--accent);border-radius:999px;padding:4px 10px;font:inherit;font-size:12px;font-weight:600;cursor:pointer}',
       '.cl-card-enter:hover{background:var(--surface2)}',
+      '.cl-card-acts{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}',
+      '.cl-card-acts .cl-card-enter{margin-top:0}',
+      '.cl-card-sec{border:1px solid var(--hair-3);background:transparent;color:var(--ink-2);border-radius:999px;padding:4px 10px;font:inherit;font-size:12px;font-weight:600;cursor:pointer}',
+      '.cl-card-sec:hover{background:var(--surface2)}',
+      '.cl-card-sec[disabled]{opacity:.6;cursor:default}',
+      '.cl-card-credit{font-size:11.5px;color:var(--ink-3);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}',
+      '.cl-card-linked{cursor:default}',
+      '.cl-card-linked:hover{transform:none}',
+      '.cl-card-sel{outline:2px solid var(--accent);outline-offset:-2px}',
       '.cl-card-enter[disabled]{opacity:.6;cursor:default}',
       '.cl-card-name{font-weight:700;font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}',
       '.cl-card-meta{font-size:12px;color:var(--ink-3);display:flex;align-items:center;gap:8px;flex-wrap:wrap}',
@@ -344,6 +353,7 @@
       '.cl-st-amber{background:var(--amber-soft);color:var(--amber)}',
       '.cl-st-gray{background:var(--surface3);color:var(--ink-3)}',
       '.cl-st-blue{background:var(--accent-soft);color:var(--accent-ink)}',
+      '.cl-st-red{background:var(--red-soft);color:var(--red)}',
       '.cl-new-card{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;min-height:186px;border:1.5px dashed var(--hair-3);border-radius:var(--r-lg);color:var(--ink-3);cursor:pointer;font-size:13px;font-weight:600;background:transparent;transition:border-color .15s,color .15s}',
       '.cl-new-card:hover{border-color:var(--accent);color:var(--accent-ink)}',
       '.cl-detail{display:flex;flex-direction:column;gap:18px;min-width:0}',
@@ -488,14 +498,59 @@
     state.body.innerHTML = '';
   }
 
+  // Una sola lista (2026-12-04, pedido del dueño): cada tarjeta trae el saldo
+  // de su espacio y abre sus créditos, y las empresas vinculadas por correo
+  // (js/agency.js) son tarjetas de la misma cuadrícula. Los datos de agencia
+  // llegan después (evento predictable:agency-data) y la cuadrícula se repinta.
+  function agencyData() {
+    return (window.Agency && window.Agency.data) ? window.Agency.data() : { access: {}, spaces: [], linked: [] };
+  }
+  function fmtN(n) { return Number(n || 0).toLocaleString((window.i18n ? i18n.locale() : 'es-MX')); }
+
+  function creditLine(c, ag) {
+    var w = (ag.spaces || []).find(function (x) { return x.client_id === c.id; });
+    if (!w) return ag.access && ag.access.can_open && ag.loaded ? '<div class="cl-card-credit">Sin espacio todavía</div>' : '';
+    var low = !w.unlimited && w.low_balance_alert != null && Number(w.balance) <= Number(w.low_balance_alert);
+    var capped = w.monthly_cap != null && Number(w.spent_this_month) >= Number(w.monthly_cap);
+    return '<div class="cl-card-credit">' +
+      '<span>' + esc(w.unlimited ? 'Créditos ilimitados' : fmtN(w.balance) + ' créditos') + '</span>' +
+      '<span>' + esc('Este mes: ' + fmtN(w.spent_this_month) + (w.monthly_cap != null ? ' / ' + fmtN(w.monthly_cap) : '')) + '</span>' +
+      (low ? '<span class="cl-chip cl-st-amber">Saldo bajo</span>' : '') +
+      (capped ? '<span class="cl-chip cl-st-red">Llegó al tope</span>' : '') +
+    '</div>';
+  }
+
+  var LINK_LABEL = { pending: ['Invitación pendiente', 'cl-st-amber'], active: ['Cuenta vinculada', 'cl-st-green'], declined: ['Rechazó la invitación', 'cl-st-gray'] };
+  function linkedCard(l) {
+    var st = LINK_LABEL[l.status] || [l.status, 'cl-st-gray'];
+    var name = l.member_name || l.label || l.invited_email;
+    var acts = '';
+    if (l.status === 'active') acts += '<button type="button" class="cl-card-enter" data-link-enter="' + esc(l.id) + '">Entrar a su cuenta →</button>';
+    if (l.status === 'active' || l.status === 'pending') {
+      acts += '<button type="button" class="cl-card-sec" data-link-revoke="' + esc(l.id) + '" data-active="' + (l.status === 'active' ? '1' : '') + '">' +
+        (l.status === 'active' ? 'Desvincular' : 'Cancelar invitación') + '</button>';
+    }
+    return '<div class="cl-card cl-card-linked">' +
+      '<div class="cl-card-photo"><div class="cl-avatar">' + esc(initials(name)) + '</div></div>' +
+      '<div class="cl-card-body">' +
+        '<div class="cl-card-name">' + esc(name) + '</div>' +
+        '<div class="cl-card-meta"><span class="cl-chip ' + st[1] + '">' + esc(st[0]) + '</span></div>' +
+        '<div class="cl-card-credit"><span>' + esc(l.invited_email || '') + '</span></div>' +
+        '<div class="cl-card-acts">' + acts + '</div>' +
+      '</div></div>';
+  }
+
   function renderGrid() {
+    var ag = agencyData();
+    var spaceIds = {};
+    (ag.spaces || []).forEach(function (w) { spaceIds[w.client_id] = true; });
     var cards = state.clients.map(function (c) {
       var st = statusMeta(c.status);
       var url = c.photo_path ? state.gridPhotoUrls[c.photo_path] : null;
       var photo = url
         ? '<img src="' + esc(url) + '" alt="">'
         : '<div class="cl-avatar">' + esc(initials(c.name)) + '</div>';
-      return '<div class="cl-card" data-id="' + esc(c.id) + '">' +
+      return '<div class="cl-card' + (ag.open && ag.open.id === c.id ? ' cl-card-sel' : '') + '" data-id="' + esc(c.id) + '">' +
         '<div class="cl-card-photo">' + photo + '</div>' +
         '<div class="cl-card-body">' +
           '<div class="cl-card-name">' + esc(c.name) + '</div>' +
@@ -503,23 +558,35 @@
             '<span class="cl-chip ' + st.cls + '">' + esc(st.label) + '</span>' +
             (c.country ? '<span>' + esc(c.country) + '</span>' : '') +
           '</div>' +
-          '<button type="button" class="cl-card-enter" data-enter="' + esc(c.id) + '" title="Abre el Predictable de este cliente para preparar la reunión">Entrar al espacio →</button>' +
+          creditLine(c, ag) +
+          '<div class="cl-card-acts">' +
+            '<button type="button" class="cl-card-enter" data-enter="' + esc(c.id) + '" title="Abre el Predictable de este cliente para preparar la reunión">Entrar al espacio →</button>' +
+            (spaceIds[c.id] ? '<button type="button" class="cl-card-sec" data-credits="' + esc(c.id) + '">Créditos</button>' : '') +
+          '</div>' +
         '</div></div>';
     }).join('');
+    var linked = (ag.linked || []).filter(function (l) { return l.status !== 'declined'; });
+    cards += linked.map(linkedCard).join('');
+    var canLink = ag.access && ag.access.can_open;
 
-    setTopbarSub(state.clients.length + ' cliente' + (state.clients.length === 1 ? '' : 's') + ' · haz click en una tarjeta para abrir su dashboard');
+    var nLinked = linked.length;
+    setTopbarSub(state.clients.length + ' cliente' + (state.clients.length === 1 ? '' : 's') +
+      (nLinked ? ' · ' + nLinked + (nLinked === 1 ? ' cuenta vinculada' : ' cuentas vinculadas') : '') +
+      ' · haz click en una tarjeta para abrir su dashboard');
     var actionsEl = setTopbarActions('<button class="btn btn-primary btn-sm" id="cl-new-btn">+ Nuevo cliente</button>');
 
     state.body.innerHTML =
       '<div class="cl-grid" id="cl-grid">' + cards +
         '<button class="cl-new-card" id="cl-new-card">' +
           '<span style="font-size:22px">＋</span>Agregar cliente</button>' +
+        (canLink ? '<button class="cl-new-card" id="cl-link-card" title="Una empresa que ya tiene su propia cuenta de Predictable">' +
+          '<span style="font-size:22px">✉</span>Vincular empresa por correo</button>' : '') +
       '</div>' +
-      (state.clients.length === 0
+      (state.clients.length === 0 && !nLinked
         ? '<div class="cl-empty">Aún no hay clientes. Crea el primero con "+ Nuevo cliente".</div>'
         : '');
 
-    state.body.querySelectorAll('.cl-card').forEach(function (el) {
+    state.body.querySelectorAll('.cl-card[data-id]').forEach(function (el) {
       el.addEventListener('click', function () { openClient(el.getAttribute('data-id')); });
     });
     state.body.querySelectorAll('[data-enter]').forEach(function (btn) {
@@ -528,10 +595,28 @@
         enterWorkspace(btn.getAttribute('data-enter'), btn);
       });
     });
+    state.body.querySelectorAll('[data-credits]').forEach(function (btn) {
+      btn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        if (window.Agency && window.Agency.openCredits) window.Agency.openCredits(btn.getAttribute('data-credits'));
+      });
+    });
+    state.body.querySelectorAll('[data-link-enter]').forEach(function (btn) {
+      btn.addEventListener('click', function () { window.Agency.enterLinked(btn, btn.getAttribute('data-link-enter')); });
+    });
+    state.body.querySelectorAll('[data-link-revoke]').forEach(function (btn) {
+      btn.addEventListener('click', function () { window.Agency.revokeLink(btn, btn.getAttribute('data-link-revoke'), btn.getAttribute('data-active') === '1'); });
+    });
+    var linkCard = state.body.querySelector('#cl-link-card');
+    if (linkCard) linkCard.addEventListener('click', function () { if (window.Agency) window.Agency.openInvite(); });
     [actionsEl && actionsEl.querySelector('#cl-new-btn'), state.body.querySelector('#cl-new-card')].forEach(function (btn) {
       if (btn) btn.addEventListener('click', onNewClient);
     });
   }
+
+  document.addEventListener('predictable:agency-data', function () {
+    if (state.view === 'grid' && state.body && state.clients) renderGrid();
+  });
 
   // ── Entrar al espacio del cliente (js/workspace.js) ───────────────────
 
