@@ -1113,6 +1113,79 @@
 
   function lbl(text) { return h('div', { class: 'pros-lbl', text: text }); }
 
+  // Facturación anual (como el filtro «Revenue» de Apollo): rangos rápidos que
+  // fijan mín/máx + rango propio en USD y una línea que lo lee en claro. Lo
+  // usan Personas y Empresas (company-search.js, vía window.prospecting).
+  // opts.get() → { min, max } (strings en USD); opts.set(min, max).
+  var REVENUE_M = 1000000;
+  var REVENUE_PRESETS = [
+    { label: 'Menos de 1 M', min: '', max: String(REVENUE_M) },
+    { label: '1 M – 10 M', min: String(REVENUE_M), max: String(10 * REVENUE_M) },
+    { label: '10 M – 50 M', min: String(10 * REVENUE_M), max: String(50 * REVENUE_M) },
+    { label: '50 M – 100 M', min: String(50 * REVENUE_M), max: String(100 * REVENUE_M) },
+    { label: '100 M – 500 M', min: String(100 * REVENUE_M), max: String(500 * REVENUE_M) },
+    { label: '500 M – 1.000 M', min: String(500 * REVENUE_M), max: String(1000 * REVENUE_M) },
+    { label: 'Más de 1.000 M', min: String(1000 * REVENUE_M), max: '' },
+  ];
+  function revenueRange(opts) {
+    var M = REVENUE_M;
+    var wrap = h('div', { class: 'pros-revenue' });
+    function s(v) { return v == null ? '' : String(v); }
+    function cur() { var c = opts.get() || {}; return { min: s(c.min), max: s(c.max) }; }
+    var chips = h('div', { class: 'pros-chips' });
+    var minIn, maxIn;
+    var summary = h('div', { class: 'pros-hint', style: 'margin-top:6px' });
+    function money(v) {
+      var n = Number(v);
+      if (!isFinite(n)) return '';
+      var fmt = function (x) { return window.i18n && window.i18n.formatNumber ? window.i18n.formatNumber(x) : String(x); };
+      if (n >= 1000 * M) return 'US$ ' + fmt(Math.round(n / (1000 * M) * 10) / 10) + ' mil M';
+      if (n >= M) return 'US$ ' + fmt(Math.round(n / M * 10) / 10) + ' M';
+      return 'US$ ' + fmt(n);
+    }
+    function paint() {
+      var c = cur();
+      Array.prototype.forEach.call(chips.children, function (el, i) {
+        var on = REVENUE_PRESETS[i].min === c.min && REVENUE_PRESETS[i].max === c.max;
+        el.classList.toggle('active', on);
+        el.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
+      if (minIn && document.activeElement !== minIn) minIn.value = c.min;
+      if (maxIn && document.activeElement !== maxIn) maxIn.value = c.max;
+      var lo = c.min !== '' ? money(c.min) : '', hi = c.max !== '' ? money(c.max) : '';
+      summary.textContent = lo && hi ? 'Entre ' + lo + ' y ' + hi + ' al año.'
+        : lo ? 'Desde ' + lo + ' al año.'
+        : hi ? 'Hasta ' + hi + ' al año.'
+        : 'Elige un rango o escribe el tuyo. Las empresas sin facturación conocida quedan fuera al filtrar.';
+    }
+    REVENUE_PRESETS.forEach(function (p) {
+      var b = h('span', { class: 'seniority-tag', role: 'button', tabindex: '0', text: p.label });
+      function pick() {
+        var c = cur(), on = p.min === c.min && p.max === c.max;
+        opts.set(on ? '' : p.min, on ? '' : p.max);
+        paint();
+        if (opts.onChange) opts.onChange();
+      }
+      b.addEventListener('click', pick);
+      b.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+      chips.appendChild(b);
+    });
+    function onInput() { opts.set(minIn.value, maxIn.value); paint(); if (opts.onChange) opts.onChange(); }
+    minIn = h('input', { type: 'number', placeholder: 'Mín', min: '0', step: '100000', 'aria-label': 'Facturación mínima (USD)' });
+    maxIn = h('input', { type: 'number', placeholder: 'Máx', min: '0', step: '100000', 'aria-label': 'Facturación máxima (USD)' });
+    minIn.addEventListener('input', onInput);
+    maxIn.addEventListener('input', onInput);
+    if (opts.onEnter) [minIn, maxIn].forEach(function (i) { i.addEventListener('keydown', function (e) { if (e.key === 'Enter') opts.onEnter(); }); });
+    wrap.appendChild(lbl('Rangos (USD)'));
+    wrap.appendChild(chips);
+    var lbl2 = lbl('Rango propio (USD)'); lbl2.style.marginTop = '10px';
+    wrap.appendChild(lbl2);
+    wrap.appendChild(minMaxRow(minIn, maxIn));
+    wrap.appendChild(summary);
+    paint();
+    return wrap;
+  }
+
   // ── Filter panel (11 collapsible accordion sections) ───────────────────
   function buildFilterPanel() {
     function f() { return state.search.filters; }
@@ -1392,63 +1465,11 @@
     section('Facturación anual', function () {
       return scalarCount(['revenue_min', 'revenue_max']) ? 1 : 0;
     }, function (body) {
-      var M = 1000000;
-      var presets = [
-        { label: 'Menos de 1 M', min: '', max: String(M) },
-        { label: '1 M – 10 M', min: String(M), max: String(10 * M) },
-        { label: '10 M – 50 M', min: String(10 * M), max: String(50 * M) },
-        { label: '50 M – 100 M', min: String(50 * M), max: String(100 * M) },
-        { label: '100 M – 500 M', min: String(100 * M), max: String(500 * M) },
-        { label: '500 M – 1.000 M', min: String(500 * M), max: String(1000 * M) },
-        { label: 'Más de 1.000 M', min: String(1000 * M), max: '' },
-      ];
-      function cur() { return { min: String(f().revenue_min == null ? '' : f().revenue_min), max: String(f().revenue_max == null ? '' : f().revenue_max) }; }
-      var chips = h('div', { class: 'pros-chips' });
-      var minIn, maxIn;
-      var summary = h('div', { class: 'pros-hint' });
-      function money(v) {
-        var n = Number(v);
-        if (!isFinite(n)) return '';
-        var fmt = function (x) { return window.i18n && window.i18n.formatNumber ? window.i18n.formatNumber(x) : String(x); };
-        if (n >= 1000 * M) return 'US$ ' + fmt(Math.round(n / (1000 * M) * 10) / 10) + ' mil M';
-        if (n >= M) return 'US$ ' + fmt(Math.round(n / M * 10) / 10) + ' M';
-        return 'US$ ' + fmt(n);
-      }
-      function paint() {
-        var c = cur();
-        Array.prototype.forEach.call(chips.children, function (el, i) {
-          var on = presets[i].min === c.min && presets[i].max === c.max;
-          el.classList.toggle('active', on);
-          el.setAttribute('aria-pressed', on ? 'true' : 'false');
-        });
-        if (minIn && document.activeElement !== minIn) minIn.value = c.min;
-        if (maxIn && document.activeElement !== maxIn) maxIn.value = c.max;
-        var lo = c.min !== '' ? money(c.min) : '', hi = c.max !== '' ? money(c.max) : '';
-        summary.textContent = lo && hi ? 'Entre ' + lo + ' y ' + hi + ' al año.'
-          : lo ? 'Desde ' + lo + ' al año.'
-          : hi ? 'Hasta ' + hi + ' al año.'
-          : 'Elige un rango o escribe el tuyo. Las empresas sin facturación conocida quedan fuera al filtrar.';
-      }
-      presets.forEach(function (p) {
-        var b = h('span', { class: 'seniority-tag', role: 'button', tabindex: '0', text: p.label });
-        function pick() {
-          var c = cur(), on = p.min === c.min && p.max === c.max;
-          f().revenue_min = on ? '' : p.min;
-          f().revenue_max = on ? '' : p.max;
-          paint(); changed();
-        }
-        b.addEventListener('click', pick);
-        b.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
-        chips.appendChild(b);
-      });
-      body.appendChild(lbl('Rangos (USD)'));
-      body.appendChild(chips);
-      body.appendChild(lbl('Rango propio (USD)'));
-      minIn = boundInput({ type: 'number', placeholder: 'Mín', attrs: { min: '0', step: '100000' }, get: function () { return f().revenue_min; }, set: function (v) { f().revenue_min = v; }, onChange: function () { paint(); changed(); } });
-      maxIn = boundInput({ type: 'number', placeholder: 'Máx', attrs: { min: '0', step: '100000' }, get: function () { return f().revenue_max; }, set: function (v) { f().revenue_max = v; }, onChange: function () { paint(); changed(); } });
-      body.appendChild(minMaxRow(minIn, maxIn));
-      body.appendChild(summary);
-      paint();
+      body.appendChild(revenueRange({
+        get: function () { return { min: f().revenue_min, max: f().revenue_max }; },
+        set: function (lo, hi) { f().revenue_min = lo; f().revenue_max = hi; },
+        onChange: changed,
+      }));
     }, false, ['revenue_min', 'revenue_max']);
 
     // 6. Industria y keywords
@@ -5295,6 +5316,7 @@
     apolloConnected: function () { return apollo.connected !== false; },
     tagInput: tagInput,
     chipGroup: chipGroup,
+    revenueRange: revenueRange,
     techSlug: techSlug,
     loadRecommendedBrief: ensureRecommendedBrief,
     icpPersonFilters: loadIcpPersonFilters,

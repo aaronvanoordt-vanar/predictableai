@@ -853,6 +853,16 @@
       if (P().chipGroup) return P().chipGroup({ options: options, get: function () { return F[key]; }, onChange: persist });
       return tags(key, 'Escribe y presiona Enter');
     }
+    // Mismo control que Personas (rangos rápidos + rango propio en USD).
+    function revenue() {
+      if (!P().revenueRange) return minMax('revenue_min', 'revenue_max');
+      return P().revenueRange({
+        get: function () { return { min: F.revenue_min, max: F.revenue_max }; },
+        set: function (lo, hi) { F.revenue_min = lo; F.revenue_max = hi; },
+        onChange: persist,
+        onEnter: function () { search(1); },
+      });
+    }
     function dateRange(a, b) {
       function inp(k) {
         var i = h('input', { type: 'date' });
@@ -880,7 +890,7 @@
       ]),
       section('size', 'Tamaño', ['organization_num_employees_ranges', 'revenue_min', 'revenue_max', 'founded_min', 'founded_max'], true, [
         field('Número de empleados', emp),
-        field('Ingresos anuales (USD)', minMax('revenue_min', 'revenue_max')),
+        field('Facturación anual', revenue()),
         field('Año de fundación', minMax('founded_min', 'founded_max')),
       ]),
       section('industry', 'Industria y palabras clave', ['industry_tags', 'q_organization_keyword_tags', 'q_not_organization_keyword_tags', 'naics_codes', 'sic_codes'], true, [

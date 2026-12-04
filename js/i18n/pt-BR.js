@@ -10,6 +10,8 @@
  */
 window.I18N_DICTS = window.I18N_DICTS || {};
 window.I18N_DICTS['pt-BR'] = {
+  "Facturación mínima (USD)": "Faturamento mínimo (USD)",
+  "Facturación máxima (USD)": "Faturamento máximo (USD)",
   // Prospección — Facturación anual (2026-12-04)
   "Limpiar facturación anual": "Limpar faturamento anual",
   "Limpiar año de fundación": "Limpar ano de fundação",
