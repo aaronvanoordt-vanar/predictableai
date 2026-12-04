@@ -341,6 +341,7 @@
       '.cl-card-sec{border:1px solid var(--hair-3);background:transparent;color:var(--ink-2);border-radius:999px;padding:4px 10px;font:inherit;font-size:12px;font-weight:600;cursor:pointer}',
       '.cl-card-sec:hover{background:var(--surface2)}',
       '.cl-card-sec[disabled]{opacity:.6;cursor:default}',
+      '.cl-card-del{color:var(--red)}',
       '.cl-card-credit{font-size:11.5px;color:var(--ink-3);display:flex;flex-wrap:wrap;gap:4px 10px;align-items:center}',
       '.cl-card-linked{cursor:default}',
       '.cl-card-linked:hover{transform:none}',
@@ -562,6 +563,7 @@
           '<div class="cl-card-acts">' +
             '<button type="button" class="cl-card-enter" data-enter="' + esc(c.id) + '" title="Abre el Predictable de este cliente para preparar la reunión">Entrar al espacio →</button>' +
             (spaceIds[c.id] ? '<button type="button" class="cl-card-sec" data-credits="' + esc(c.id) + '">Créditos</button>' : '') +
+            '<button type="button" class="cl-card-sec cl-card-del" data-delete="' + esc(c.id) + '">Eliminar</button>' +
           '</div>' +
         '</div></div>';
     }).join('');
@@ -601,6 +603,14 @@
         if (window.Agency && window.Agency.openCredits) window.Agency.openCredits(btn.getAttribute('data-credits'));
       });
     });
+    state.body.querySelectorAll('[data-delete]').forEach(function (btn) {
+      btn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var id = btn.getAttribute('data-delete');
+        var c = state.clients.find(function (x) { return x.id === id; });
+        if (c) deleteClient(c, btn);
+      });
+    });
     state.body.querySelectorAll('[data-link-enter]').forEach(function (btn) {
       btn.addEventListener('click', function () { window.Agency.enterLinked(btn, btn.getAttribute('data-link-enter')); });
     });
@@ -617,6 +627,26 @@
   document.addEventListener('predictable:agency-data', function () {
     if (state.view === 'grid' && state.body && state.clients) renderGrid();
   });
+
+  // Borra el cliente (tarjeta o ficha). La fila de su espacio cae en cascada
+  // (se pierde el acceso) y el saldo vuelve a la cuenta que lo creó (trigger).
+  async function deleteClient(c, btn) {
+    var hasSpace = (agencyData().spaces || []).some(function (w) { return w.client_id === c.id; });
+    var msg = '¿Eliminar a "' + c.name + '"? Se borrará su dashboard, materiales y accesos' +
+      (hasSpace ? ', y ya no podrás entrar a su espacio. Su saldo de créditos vuelve a tu cuenta' : '') +
+      '. Esta acción no se puede deshacer.';
+    if (!confirm(msg)) return;
+    if (btn) btn.disabled = true;
+    try {
+      await removeClient(c.id);
+      toast('Cliente eliminado', 'success');
+      showGrid();
+      if (hasSpace && window.Agency && window.Agency.show) window.Agency.show();
+    } catch (e) {
+      if (btn) btn.disabled = false;
+      toast('No se pudo eliminar: ' + (e.message || e), 'error');
+    }
+  }
 
   // ── Entrar al espacio del cliente (js/workspace.js) ───────────────────
 
@@ -1011,15 +1041,8 @@
     });
 
     // Eliminar
-    body.querySelector('#cl-delete').addEventListener('click', async function () {
-      if (!confirm('¿Eliminar a "' + state.current.name + '"? Se borrará su dashboard, materiales y accesos. Esta acción no se puede deshacer.')) return;
-      try {
-        await removeClient(state.current.id);
-        toast('Cliente eliminado', 'success');
-        showGrid();
-      } catch (e) {
-        toast('No se pudo eliminar: ' + (e.message || e), 'error');
-      }
+    body.querySelector('#cl-delete').addEventListener('click', function () {
+      deleteClient(state.current, this);
     });
   }
 
