@@ -50,7 +50,7 @@
     contactEmailStatusV2: ['contact_email_status', null, 'Estado del email'],
     contactEmailStatus: ['contact_email_status', null, 'Estado del email'],
     qOrganizationKeywordTags: ['q_organization_keyword_tags', 'q_organization_keyword_tags', 'Palabras clave de la empresa'],
-    marketSegments: ['market_segments', null, 'Segmentos de mercado'],
+    marketSegments: ['market_segments', 'market_segments', 'Segmentos de mercado'],
     qOrganizationDomainsList: ['q_organization_domains_list', 'q_organization_domains_list', 'Dominios'],
     qOrganizationDomains: ['q_organization_domains_list', 'q_organization_domains_list', 'Dominios'],
     personLinkedinUrls: ['person_linkedin_urls', null, 'LinkedIn'],
@@ -60,19 +60,23 @@
     qOrganizationJobTitles: ['q_organization_job_titles', 'q_organization_job_titles', 'Vacantes abiertas'],
     organizationJobTitles: ['q_organization_job_titles', 'q_organization_job_titles', 'Vacantes abiertas'],
     organizationJobLocations: ['organization_job_locations', 'organization_job_locations', 'Ubicación de las vacantes'],
-    organizationNaicsCodes: ['naics_codes', null, 'Códigos NAICS'],
-    organizationSicCodes: ['sic_codes', null, 'Códigos SIC'],
+    organizationNaicsCodes: ['naics_codes', 'naics_codes', 'Códigos NAICS'],
+    organizationSicCodes: ['sic_codes', 'sic_codes', 'Códigos SIC'],
+    organizationNotNaicsCodes: ['not_naics_codes', 'not_naics_codes', 'Excluir códigos NAICS'],
+    organizationNotSicCodes: ['not_sic_codes', 'not_sic_codes', 'Excluir códigos SIC'],
   };
   var TEXTS = {
     qKeywords: ['q_keywords', null, 'Palabras clave'],
     qOrganizationName: [null, 'q_organization_name', 'Nombre de la empresa'],
+    organizationHeadcountGrowthPastNMonths: ['growth_months', 'growth_months', 'Meses del crecimiento'],
   };
   // param → [min personas, max personas, min empresas, max empresas, etiqueta]
   var RANGES = {
     revenueRange: ['revenue_min', 'revenue_max', 'revenue_min', 'revenue_max', 'Ingresos (USD)'],
     organizationNumJobsRange: ['jobs_min', 'jobs_max', 'jobs_min', 'jobs_max', 'Número de vacantes'],
     organizationJobPostedAtRange: ['job_posted_min', 'job_posted_max', null, null, 'Vacantes publicadas'],
-    organizationFoundedYearRange: ['founded_min', 'founded_max', null, null, 'Año de fundación'],
+    organizationFoundedYearRange: ['founded_min', 'founded_max', 'founded_min', 'founded_max', 'Año de fundación'],
+    organizationHeadcountGrowthRange: ['growth_min', 'growth_max', 'growth_min', 'growth_max', 'Crecimiento del equipo (%)'],
     personTotalYoeRange: ['yoe_min', 'yoe_max', null, null, 'Años de experiencia'],
   };
   // Filtros que Buscar no tiene como control propio: se reenvían a Apollo tal

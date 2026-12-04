@@ -104,3 +104,17 @@ Deno.test("rechaza lo que no es un enlace de búsqueda de Apollo", async () => {
   assertThrows(() => A.parse("https://app.apollo.io/#/sequences"));
   assertThrows(() => A.parse("https://app.apollo.io.evil.com/#/people?personTitles[]=ceo"));
 });
+
+Deno.test("empresas: NAICS/SIC, segmentos, fundación y crecimiento entran a sus controles (2026-12-04)", async () => {
+  const A = await load();
+  const r = A.parse("https://app.apollo.io/#/companies?marketSegments[]=B2B&organizationNaicsCodes[]=5415" +
+    "&organizationNotSicCodes[]=6021&organizationFoundedYearRange[min]=2010" +
+    "&organizationHeadcountGrowthRange[min]=10&organizationHeadcountGrowthPastNMonths=6");
+  assertEquals(r.filters.market_segments, ["B2B"]);
+  assertEquals(r.filters.naics_codes, ["5415"]);
+  assertEquals(r.filters.not_sic_codes, ["6021"]);
+  assertEquals(r.filters.founded_min, "2010");
+  assertEquals(r.filters.growth_min, "10");
+  assertEquals(r.filters.growth_months, "6");
+  assertEquals(r.forwarded, []);
+});

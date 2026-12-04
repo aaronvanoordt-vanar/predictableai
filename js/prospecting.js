@@ -5317,6 +5317,7 @@
     tagInput: tagInput,
     chipGroup: chipGroup,
     revenueRange: revenueRange,
+    deptOptions: function () { return DEPT_OPTIONS.slice(); },
     techSlug: techSlug,
     loadRecommendedBrief: ensureRecommendedBrief,
     icpPersonFilters: loadIcpPersonFilters,

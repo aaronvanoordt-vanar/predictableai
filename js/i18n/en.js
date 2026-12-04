@@ -8,6 +8,25 @@
  */
 window.I18N_DICTS = window.I18N_DICTS || {};
 window.I18N_DICTS.en = Object.assign(window.I18N_DICTS.en || {}, {
+  // Empresas — filtros de la API de Apollo (2026-12-04)
+  "Crecimiento y equipo": "Growth and team",
+  "Crecimiento de empleados (%)": "Employee growth (%)",
+  "Ej. 6 (si lo dejas vacío, 12)": "E.g. 6 (12 if left empty)",
+  "Ej. Ventas con 10 a 50 personas.": "E.g. Sales with 10 to 50 people.",
+  "Por ejemplo, de 10 a 100 = empresas que crecieron entre 10 % y 100 %.": "For example, 10 to 100 = companies that grew between 10% and 100%.",
+  "Departamento": "Department",
+  "Mínimo de empleados": "Minimum employees",
+  "Máximo de empleados": "Maximum employees",
+  "Incluir empresas sin año de fundación conocido": "Include companies with unknown founding year",
+  "Se compara con las etiquetas y el nombre de la empresa.": "Matched against the company's tags and name.",
+  "Ej. 522110 · Enter": "E.g. 522110 · Enter",
+  "Ej. 6021 · Enter": "E.g. 6021 · Enter",
+  "Apollo detectó una ronda en": "Apollo detected a round in",
+  "Inversión detectada por Apollo": "Funding detected by Apollo",
+  "Sirve para encontrar empresas que acaban de levantar capital.": "Useful to find companies that just raised capital.",
+  "Cualquier fecha": "Any date",
+  "Últimos 6 meses": "Last 6 months",
+  "Último año": "Last year",
   "Facturación mínima (USD)": "Minimum revenue (USD)",
   "Facturación máxima (USD)": "Maximum revenue (USD)",
   // Prospección — Facturación anual (2026-12-04)
