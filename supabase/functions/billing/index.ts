@@ -9,8 +9,15 @@
  * Auth: Bearer <user JWT> (validado con auth.getUser).
  *
  * POST body:
- *   { action: "checkout_subscription", interval: "month" | "year" }
- *       → { url }  Checkout del plan Starter. 409 si ya tiene un plan activo.
+ *   { action: "checkout_subscription", interval: "month" | "year", plan?: "starter" | "growth" }
+ *       → { url }  Checkout del plan (Starter por defecto). 409 si ya tiene un plan activo.
+ *   { action: "upgrade" }
+ *       → { ok, plan }  Starter → Growth en la misma suscripción y el mismo
+ *       intervalo: cobra la diferencia al momento (proration_behavior
+ *       always_invoice) y reinicia el ciclo (billing_cycle_anchor now), así la
+ *       factura pagada (billing_reason subscription_update) entrega la bolsa
+ *       de Growth en stripe-webhook. 402 payment_failed si el cobro no pasa
+ *       (Stripe deja la suscripción como estaba).
  *   { action: "checkout_topup", pack: "topup_500" | "topup_1500" | "topup_5000" }
  *       → { url }  Checkout de una recarga. 403 plan_required sin plan activo.
  *       Sin payment_method_types: los medios salen del Dashboard, así que con
@@ -24,14 +31,14 @@
  * (migración 20261018180006), así la agencia es la única que paga.
  *
  * Secrets: STRIPE_SECRET_KEY (clave restringida: Customers, Checkout
- * Sessions y Customer portal en escritura; Subscriptions y Prices en
- * lectura). Opcionales: APP_URL (por defecto https://predictableai.vanarsi.com)
+ * Sessions, Customer portal y Subscriptions en escritura —Subscriptions para
+ * `upgrade`—; Prices en lectura). Opcionales: APP_URL (por defecto https://predictableai.vanarsi.com)
  * y STRIPE_PRICE_STARTER_MONTHLY / _YEARLY para cambiar los precios de
  * STRIPE_IDS (_shared/billing-plans.ts).
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.117.1";
-import { STRIPE_IDS, TOPUP_PACKS, normalizePlan, type Interval, type Plan } from "../_shared/billing-plans.ts";
+import { STRIPE_IDS, TOPUP_PACKS, normalizePlan, type Interval, type PaidPlan, type Plan } from "../_shared/billing-plans.ts";
 
 /**
  * Plan actual para DECIDIR UN COBRO, o null si el RPC falla. planForUser()
@@ -96,7 +103,8 @@ async function ensureCustomer(supa: Json, userId: string, email: string | undefi
   return customer.id;
 }
 
-function starterLineItem(interval: Interval): Json {
+function planLineItem(plan: PaidPlan, interval: Interval): Json {
+  if (plan === "growth") return { price: STRIPE_IDS.growth_price[interval], quantity: 1 };
   const override = Deno.env.get(interval === "year" ? "STRIPE_PRICE_STARTER_YEARLY" : "STRIPE_PRICE_STARTER_MONTHLY");
   return { price: override || STRIPE_IDS.starter_price[interval], quantity: 1 };
 }
@@ -124,7 +132,7 @@ Deno.serve(async (req: Request) => {
     // Un espacio de cliente (client_workspaces) no paga por su cuenta: sus
     // créditos los asigna la agencia o el equipo que lo gestiona, que es
     // quien tiene el plan y recibe la factura.
-    if (action === "checkout_subscription" || action === "checkout_topup") {
+    if (action === "checkout_subscription" || action === "checkout_topup" || action === "upgrade") {
       const { data: ws } = await supa.from("client_workspaces")
         .select("client_id").eq("workspace_user_id", user.id).maybeSingle();
       if (ws) {
@@ -137,6 +145,7 @@ Deno.serve(async (req: Request) => {
 
     if (action === "checkout_subscription") {
       const interval: Interval = body.interval === "year" ? "year" : "month";
+      const target: PaidPlan = body.plan === "growth" ? "growth" : "starter";
       const plan = await strictPlan(supa, user.id);
       if (plan === null) return json(PLAN_UNAVAILABLE, 503, h);
       if (plan !== "free") return json({ error: "already_subscribed", plan }, 409, h);
@@ -145,18 +154,59 @@ Deno.serve(async (req: Request) => {
         mode: "subscription",
         customer,
         client_reference_id: user.id,
-        line_items: [starterLineItem(interval)],
-        metadata: { app: "predictable.ai", user_id: user.id, kind: "subscription", interval },
-        subscription_data: { metadata: { app: "predictable.ai", user_id: user.id, plan: "starter" } },
+        line_items: [planLineItem(target, interval)],
+        metadata: { app: "predictable.ai", user_id: user.id, kind: "subscription", interval, plan: target },
+        subscription_data: { metadata: { app: "predictable.ai", user_id: user.id, plan: target } },
         allow_promotion_codes: true,
         billing_address_collection: "auto",
         tax_id_collection: { enabled: true },
         customer_update: { name: "auto", address: "auto" },
         locale: "es-419",
-        success_url: `${base}/index.html?billing=success`,
+        success_url: `${base}/index.html?billing=${target === "growth" ? "growth" : "success"}`,
         cancel_url: `${base}/index.html?billing=cancel`,
       });
       return json({ url: session.url }, 200, h);
+    }
+
+    if (action === "upgrade") {
+      const plan = await strictPlan(supa, user.id);
+      if (plan === null) return json(PLAN_UNAVAILABLE, 503, h);
+      if (plan === "growth") return json({ error: "already_growth" }, 409, h);
+      const { data: row } = await supa.from("subscriptions")
+        .select("provider, status, stripe_subscription_id, cancel_at_period_end").eq("user_id", user.id).maybeSingle();
+      if (plan === "free" || !row || row.provider !== "stripe" || !row.stripe_subscription_id) {
+        return json({ error: "no_stripe_subscription", message: "Activa primero un plan desde este panel." }, 409, h);
+      }
+      if (row.status !== "active" && row.status !== "trialing") {
+        return json({ error: "subscription_not_active", message: "Tu plan tiene un pago pendiente. Actualiza tu tarjeta en «Gestionar facturación» y vuelve a intentarlo." }, 409, h);
+      }
+      const sub = await stripeRequest<Json>("GET", `/subscriptions/${row.stripe_subscription_id}`);
+      const item = sub.items?.data?.[0];
+      if (!item?.id) return json({ error: "billing_error", detail: "La suscripción no tiene ítems." }, 502, h);
+      const interval: Interval = item.price?.recurring?.interval === "year" ? "year" : "month";
+      // Ya está en Growth (el webhook todavía no lo copió): no se cobra dos veces.
+      if (Object.values(STRIPE_IDS.growth_price).includes(item.price?.id)) return json({ ok: true, plan: "growth" }, 200, h);
+      try {
+        await stripeRequest("POST", `/subscriptions/${sub.id}`, {
+          items: [{ id: item.id, price: STRIPE_IDS.growth_price[interval], quantity: 1 }],
+          proration_behavior: "always_invoice",
+          billing_cycle_anchor: "now",
+          // Si el cobro falla, Stripe no aplica el cambio: nunca queda Growth sin pagar.
+          payment_behavior: "error_if_incomplete",
+          cancel_at_period_end: false,
+          metadata: { app: "predictable.ai", user_id: user.id, plan: "growth" },
+        }, {
+          // Un doble clic no reinicia el ciclo dos veces; un reintento tras un
+          // cobro rechazado (otro minuto) sí vuelve a llegar a Stripe.
+          idempotencyKey: `upgrade-growth-${sub.id}-${Math.floor(Date.now() / 60_000)}`,
+        });
+      } catch (e) {
+        if (e instanceof StripeError && e.status === 402) {
+          return json({ error: "payment_failed", message: "Tu banco rechazó el cobro de la diferencia. Revisa tu tarjeta en «Gestionar facturación»." }, 402, h);
+        }
+        throw e;
+      }
+      return json({ ok: true, plan: "growth" }, 200, h);
     }
 
     if (action === "checkout_topup") {

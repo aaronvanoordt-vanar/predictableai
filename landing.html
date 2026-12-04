@@ -37,13 +37,14 @@
 
    2026-12-04 (decisión del dueño): Growth deja de ser un servicio asistido
    con reuniones por contrato y pasa a ser un plan de software más grande
-   (297 USD/mes o 2,844 USD/año, 5,000 créditos/mes; precio por confirmar).
+   (297 USD/mes o 2,844 USD/año, 5,000 créditos/mes; confirmado y en Stripe).
    El trabajo hecho por un equipo lo vende Vanar (vanarsi.com), no
    Predictable: una línea bajo los planes lleva allá.
 
    CTAs (decisión del dueño): Prueba → auth.html?mode=signup; Starter →
-   agendar demo por WhatsApp; Growth → «Activar Growth» por WhatsApp (aún no
-   hay Checkout de Growth: se activa a mano, provider = 'manual'). Precios
+   agendar demo por WhatsApp; Growth → «Activar Growth» = crear cuenta con
+   auth.html?plan=growth, y la app abre el pago de Growth en Stripe
+   (js/credits.js). Precios
    espejo de _shared/billing-plans.ts.
 
    Textos en español; i18n.js los traduce con js/i18n/en.js y js/i18n/pt-BR.js
@@ -1522,14 +1523,14 @@ footer { padding: 0 0 40px; }
           <li>Plan del Radar y playbook de outbound que se actualizan solos</li>
         </ul>
         <div class="cta-wrap">
-          <a class="btn light block" data-wa="growth" href="https://wa.me/51945327636?text=Hola%2C%20quiero%20activar%20el%20plan%20Growth%20de%20Predictable%20AI" target="_blank" rel="noopener"><svg style="color:var(--wa)"><use href="#i-wa"/></svg>Activar Growth</a>
-          <span class="cta-note">Te responde una persona del equipo</span>
+          <a class="btn light block" href="auth.html?mode=signup&amp;plan=growth">Activar Growth <span class="arr">→</span></a>
+          <span class="cta-note">Pago con tarjeta, sin permanencia</span>
         </div>
       </article>
     </div>
     <p class="plans-vanar reveal">¿Prefieres que un equipo lo opere por ti? Eso lo hace Vanar, nuestro brazo comercial. <a href="https://vanarsi.com" target="_blank" rel="noopener">Conoce Vanar →</a></p>
     <div class="plans-foot glass reveal">
-      <p style="margin:0"><b>Sin permanencia.</b> Starter se paga con tarjeta (Stripe, en USD) y se cancela cuando quieras; Growth lo activamos contigo por WhatsApp. Los créditos del plan se renuevan cada mes; las recargas no vencen.</p>
+      <p style="margin:0"><b>Sin permanencia.</b> Starter y Growth se pagan con tarjeta (Stripe, en USD) y se cancelan cuando quieras. Los créditos del plan se renuevan cada mes; las recargas no vencen.</p>
       <p style="margin:0"><b>Los datos ya vienen integrados.</b> No conectas ninguna base de datos: buscas y enriqueces desde el primer día. Solo conectas tu correo, tu WhatsApp Business y tu LinkedIn, y si no los tienes, te guiamos para crearlos en minutos.</p>
     </div>
   </div>
@@ -1570,7 +1571,7 @@ footer { padding: 0 0 40px; }
       <div class="final-ctas">
         <a class="main" href="auth.html?mode=signup"><small>Prueba</small><b>Empieza gratis →</b></a>
         <a href="https://wa.me/51945327636?text=Hola%2C%20quiero%20agendar%20una%20demo%20del%20plan%20Starter%20de%20Predictable%20AI" target="_blank" rel="noopener"><small>Starter</small><b>Agendar una demo →</b></a>
-        <a href="https://wa.me/51945327636?text=Hola%2C%20quiero%20activar%20el%20plan%20Growth%20de%20Predictable%20AI" target="_blank" rel="noopener"><small>Growth</small><b>Activar Growth →</b></a>
+        <a href="auth.html?mode=signup&amp;plan=growth"><small>Growth</small><b>Activar Growth →</b></a>
       </div>
     </div>
   </div>
