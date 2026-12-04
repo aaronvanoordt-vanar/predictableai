@@ -175,7 +175,7 @@
   /** Vuelve a la cuenta del equipo. */
   async function exit() {
     var ret = readReturn();
-    clearUserCaches(ret && ret.linked_account ? 'agency' : 'clients');
+    clearUserCaches('clients');
     if (!ret) {
       // Sin la sesión guardada (otro navegador, almacenamiento borrado): a iniciar sesión.
       if (global.supabaseHelpers && global.supabaseHelpers.signOut) return global.supabaseHelpers.signOut();
@@ -210,7 +210,7 @@
       } catch (e) {
         // Ya estamos de vuelta en la cuenta propia: que la app lo refleje.
         try { localStorage.removeItem(RETURN_KEY); } catch (e2) {}
-        clearUserCaches('agency');
+        clearUserCaches('clients');
         global.location.replace('./index.html');
         throw e;
       }

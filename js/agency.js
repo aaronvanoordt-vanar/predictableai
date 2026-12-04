@@ -132,8 +132,7 @@
     linked: [],          // empresas que esta agencia invitó / vinculó
     invites: [],         // invitaciones que me llegaron
     myAccess: { agencies: [], log: [] },
-    accounts: null,      // equipo: todas las cuentas registradas
-    accQuery: '',
+    spacesRoot: null,    // #agency-spaces-shell, dentro de «Mis clientes»
   };
 
   // ── Datos ──────────────────────────────────────────────────────────────
@@ -174,10 +173,6 @@
   async function loadMyAccess() {
     var r = await sb().rpc('my_account_access');
     state.myAccess = r.error || !r.data ? { agencies: [], log: [] } : r.data;
-  }
-  async function loadAccounts() {
-    var r = await sb().rpc('platform_list_accounts');
-    state.accounts = r.error ? null : (r.data || []);
   }
 
   async function loadAgency() {
@@ -236,6 +231,7 @@
     s.id = 'agency-css';
     s.textContent =
       '.ag-wrap{padding:20px 24px 80px;display:flex;flex-direction:column;gap:18px;max-width:1100px}' +
+      '.ag-wrap-tight{padding-top:0}' +
       '.ag-card{background:var(--surface);border:1px solid var(--border);border-radius:var(--r-lg,14px);padding:18px}' +
       '.ag-h{font-size:15px;font-weight:700;color:var(--ink);margin:0 0 4px}' +
       '.ag-sub{font-size:12.5px;color:var(--ink-3);margin:0 0 14px;line-height:1.5}' +
@@ -431,29 +427,6 @@
     return form + table;
   }
 
-  function renderAllAccounts() {
-    var q = state.accQuery;
-    var all = state.accounts || [];
-    var list = all.filter(function (a) {
-      if (!q) return true;
-      return [a.email, a.full_name, a.company].some(function (v) { return v && String(v).toLowerCase().indexOf(q) !== -1; });
-    });
-    var shown = list.slice(0, 100);
-    var rows = shown.map(function (a) {
-      var isTeam = /@vanarsi\.com$/i.test(a.email || '') || a.user_id === (global.currentUser && global.currentUser.id);
-      return '<tr><td><b>' + esc(a.company || a.full_name || '—') + '</b><div style="font-size:11.5px;color:var(--ink-3)">' + esc(a.email || '') + '</div></td>' +
-        '<td>' + esc(a.last_sign_in_at ? fmtWhen(a.last_sign_in_at) : 'Nunca') + '</td>' +
-        '<td class="ag-num">' + (a.unlimited ? 'Ilimitados' : esc(a.balance == null ? '—' : fmt(a.balance))) + '</td>' +
-        '<td><div class="ag-acts">' + (isTeam || !a.email_confirmed ? '' :
-          '<button class="btn btn-ghost btn-sm" data-acc-enter="' + esc(a.user_id) + '">Entrar →</button>') + '</div></td></tr>';
-    }).join('');
-    return '<div class="ag-bar"><input class="ag-in" type="search" id="ag-acc-q" placeholder="Buscar por correo, nombre o empresa" value="' + esc(state.accQuery) + '" style="flex:1 1 260px"></div>' +
-      (rows
-        ? '<div class="ag-tw"><table class="ag-t"><thead><tr><th>Cuenta</th><th>Último acceso</th><th class="ag-num">Créditos</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>' +
-          (list.length > shown.length ? '<div style="font-size:11.5px;color:var(--ink-3);margin-top:8px">Mostrando ' + shown.length + ' de ' + list.length + '. Afina la búsqueda.</div>' : '')
-        : '<div class="ag-empty">Ninguna cuenta coincide.</div>');
-  }
-
   function renderMyAccess() {
     var inv = state.invites, a = state.myAccess.agencies || [], log = state.myAccess.log || [];
     if (!inv.length && !a.length && !log.length) return '';
@@ -514,47 +487,58 @@
     '</form>';
   }
 
+  // Clientes y Agencia son una sola página (2026-12-04): lo operativo de los
+  // espacios (créditos, empresas vinculadas, consumo) va en la pestaña «Mis
+  // clientes» (#agency-spaces-shell, debajo de las tarjetas de js/clients.js)
+  // y la ficha + el acceso a tu cuenta en la pestaña «Agencia» (#agency-shell).
+  // La lista de todas las cuentas vive en js/platform-accounts.js.
   function render() {
-    if (!state.root) return;
     var acc = state.access || {};
+    var spaces = state.spacesRoot;
     if (acc.inside_workspace) {
-      state.root.innerHTML = '<div class="ag-wrap"><div class="ag-card"><div class="ag-empty">Estás dentro del espacio de un cliente. Los créditos y el consumo de tus clientes se gestionan desde tu cuenta: usa «Volver a mi cuenta».</div></div></div>';
+      var msg = '<div class="ag-wrap"><div class="ag-card"><div class="ag-empty">Estás dentro del espacio de un cliente. Los créditos y el consumo de tus clientes se gestionan desde tu cuenta: usa «Volver a mi cuenta».</div></div></div>';
+      if (state.root) state.root.innerHTML = msg;
+      if (spaces) spaces.innerHTML = '';
       return;
     }
-    var html = '<div class="ag-wrap">';
-    html += renderMyAccess();
-    if (acc.can_open) {
-      html +=
-        '<section class="ag-card"><h3 class="ag-h">Créditos por espacio</h3>' +
-          '<p class="ag-sub">Compras una vez en tu cuenta y repartes a cada cliente. Lo que asignas sale primero de la bolsa de tu plan y vence con ella; las recargas no vencen. Si borras un cliente, su saldo vuelve a tu cuenta.</p>' +
-          renderPoolKpis() + renderSpaces() + renderLog() +
-        '</section>' +
-        '<section class="ag-card"><h3 class="ag-h">Empresas vinculadas</h3>' +
-          '<p class="ag-sub">Invita por correo a una empresa que ya tiene su propia cuenta de Predictable (o va a crearla) para verla y operarla desde la tuya. Ella conserva su cuenta y sus créditos, y puede quitarte el acceso cuando quiera.</p>' +
-          renderLinked() +
-        '</section>' +
-        (acc.team && state.accounts ? '<section class="ag-card"><h3 class="ag-h">Todas las cuentas de Predictable</h3>' +
-          '<p class="ag-sub">Como equipo de predictable.ai puedes entrar a cualquier cuenta registrada sin invitación. Cada ingreso queda en el registro que la empresa ve.</p>' +
-          renderAllAccounts() + '</section>' : '') +
-        '<section class="ag-card"><h3 class="ag-h">Consumo por cliente</h3>' +
-          '<p class="ag-sub">Créditos que gastó cada espacio por función, para refacturar a tus clientes.</p>' +
-          renderUsage() +
-        '</section>';
-    } else {
-      html += '<section class="ag-card"><h3 class="ag-h">Predictable para agencias</h3>' +
-        '<p class="ag-sub" style="margin:0">Si gestionas la prospección de varios clientes, cada uno puede tener su propio Predictable (Contexto, Radar, Listas, Campañas) dentro de tu cuenta: tú compras los créditos y los repartes, y ves cuánto gastó cada cliente para refacturarle. Envía la ficha de tu agencia; la aprobamos a mano.</p></section>';
+    if (spaces) {
+      spaces.innerHTML = acc.can_open
+        ? '<div class="ag-wrap ag-wrap-tight">' +
+            '<section class="ag-card"><h3 class="ag-h">Créditos por espacio</h3>' +
+              '<p class="ag-sub">Compras una vez en tu cuenta y repartes a cada cliente. Lo que asignas sale primero de la bolsa de tu plan y vence con ella; las recargas no vencen. Si borras un cliente, su saldo vuelve a tu cuenta.</p>' +
+              renderPoolKpis() + renderSpaces() + renderLog() +
+            '</section>' +
+            '<section class="ag-card"><h3 class="ag-h">Consumo por cliente</h3>' +
+              '<p class="ag-sub">Créditos que gastó cada espacio por función, para refacturar a tus clientes.</p>' +
+              renderUsage() +
+            '</section>' +
+            '<section class="ag-card"><h3 class="ag-h">Empresas vinculadas</h3>' +
+              '<p class="ag-sub">Invita por correo a una empresa que ya tiene su propia cuenta de Predictable (o va a crearla) para verla y operarla desde la tuya. Ella conserva su cuenta y sus créditos, y puede quitarte el acceso cuando quiera.</p>' +
+              renderLinked() +
+            '</section>' +
+          '</div>'
+        : '';
+      bind(spaces);
     }
-    html += '<section class="ag-card"><h3 class="ag-h">Ficha de tu agencia</h3>' +
-      '<p class="ag-sub">Es la que aparece en el directorio público de agencias. Solo se publica cuando la aprobamos.</p>' +
-      renderAgencyForm() + '</section>';
-    html += '</div>';
-    state.root.innerHTML = html;
-    bind();
+    if (state.root) {
+      var html = '<div class="ag-wrap">';
+      html += renderMyAccess();
+      if (!acc.can_open) {
+        html += '<section class="ag-card"><h3 class="ag-h">Predictable para agencias</h3>' +
+          '<p class="ag-sub" style="margin:0">Si gestionas la prospección de varios clientes, cada uno puede tener su propio Predictable (Contexto, Radar, Listas, Campañas) dentro de tu cuenta: tú compras los créditos y los repartes, y ves cuánto gastó cada cliente para refacturarle. Envía la ficha de tu agencia; la aprobamos a mano.</p></section>';
+      }
+      html += '<section class="ag-card"><h3 class="ag-h">Ficha de tu agencia</h3>' +
+        '<p class="ag-sub">Es la que aparece en el directorio público de agencias. Solo se publica cuando la aprobamos.</p>' +
+        renderAgencyForm() + '</section>';
+      html += '</div>';
+      state.root.innerHTML = html;
+      bind(state.root);
+    }
   }
 
   // ── Eventos ────────────────────────────────────────────────────────────
-  function bind() {
-    var root = state.root;
+  function bind(root) {
+    if (!root) return;
     root.querySelectorAll('[data-act]').forEach(function (btn) {
       btn.addEventListener('click', function () {
         var id = btn.getAttribute('data-id');
@@ -572,7 +556,7 @@
         }
         state.open = (state.open && state.open.id === id && state.open.kind === act) ? null : { id: id, kind: act };
         render();
-        var inp = root.querySelector('form[data-id="' + id + '"] input');
+        var inp = (state.spacesRoot || root).querySelector('form[data-id="' + id + '"] input');
         if (inp) inp.focus();
       });
     });
@@ -607,9 +591,6 @@
     root.querySelectorAll('[data-link-enter]').forEach(function (b) {
       b.addEventListener('click', function () { onEnterAccount(b, { link_id: b.getAttribute('data-link-enter') }); });
     });
-    root.querySelectorAll('[data-acc-enter]').forEach(function (b) {
-      b.addEventListener('click', function () { onEnterAccount(b, { user_id: b.getAttribute('data-acc-enter') }); });
-    });
     root.querySelectorAll('[data-link-revoke]').forEach(function (b) {
       b.addEventListener('click', function () {
         var active = b.getAttribute('data-active') === '1';
@@ -628,13 +609,6 @@
         var accept = b.hasAttribute('data-invite-accept');
         respond(b, b.getAttribute(accept ? 'data-invite-accept' : 'data-invite-decline'), accept);
       });
-    });
-    var accQ = root.querySelector('#ag-acc-q');
-    if (accQ) accQ.addEventListener('input', function () {
-      state.accQuery = accQ.value.trim().toLowerCase();
-      render();
-      var again = state.root.querySelector('#ag-acc-q');
-      if (again) { again.focus(); again.setSelectionRange(again.value.length, again.value.length); }
     });
 
     var af = root.querySelector('#ag-agency-form');
@@ -739,8 +713,7 @@
     go.className = 'btn btn-primary btn-sm';
     go.textContent = 'Ver invitación';
     go.addEventListener('click', function () {
-      var item = document.querySelector('.nav-item[data-page="agency"]');
-      if (item) item.click();
+      if (global.ClientsHub) global.ClientsHub.open('agency');
       b.remove();
     });
     var x = document.createElement('button');
@@ -810,50 +783,46 @@
       return;
     }
     state.root = document.getElementById('agency-shell');
-    if (!state.root || !sb()) return;
+    state.spacesRoot = document.getElementById('agency-spaces-shell');
+    if (!(state.root || state.spacesRoot) || !sb()) return;
     injectCss();
-    state.root.innerHTML = '<div class="ag-wrap"><div class="ag-card"><div class="ag-empty">Cargando…</div></div></div>';
+    var loading = '<div class="ag-wrap"><div class="ag-card"><div class="ag-empty">Cargando…</div></div></div>';
+    if (state.root) state.root.innerHTML = loading;
+    if (state.spacesRoot) state.spacesRoot.innerHTML = '';
     try {
       await loadAccess();
     } catch (e) {
-      state.root.innerHTML = '<div class="ag-wrap"><div class="ag-card"><div class="ag-empty">Esta sección todavía no está disponible.</div></div></div>';
+      if (state.root) state.root.innerHTML = '<div class="ag-wrap"><div class="ag-card"><div class="ag-empty">Esta sección todavía no está disponible.</div></div></div>';
       return;
     }
     var jobs = [loadAgency(), loadInvites(), loadMyAccess()];
     if (state.access.can_open && !state.access.inside_workspace) {
       jobs.push(loadPool(), loadSpaces(), loadLog(), loadUsage(), loadLinked());
-      if (state.access.team) jobs.push(loadAccounts());
     }
     try { await Promise.all(jobs); } catch (e) { toast('No se pudieron cargar los espacios: ' + (e.message || e), 'error'); }
     render();
   }
 
-  // Menú: «Agencia» no tiene sentido dentro de un espacio, y una agencia
-  // aprobada sí necesita Clientes (auth-guard.js lo esconde a toda cuenta que
-  // no sea @vanarsi.com; las políticas RLS siguen decidiendo el acceso real).
-  async function syncNav() {
+  // Aviso de invitaciones pendientes (la entrada del menú y sus pestañas las
+  // decide js/clients-hub.js).
+  async function syncBanner() {
     if (!sb() || !global.currentUser) return;
     var acc;
     try { acc = await loadAccess(); } catch (e) { return; }
-    document.querySelectorAll('.nav-item[data-page="agency"]').forEach(function (el) {
-      el.style.display = acc.inside_workspace ? 'none' : '';
-    });
-    if (!acc.inside_workspace && !(document.getElementById('page-agency') || { classList: { contains: function () { return false; } } }).classList.contains('active')) {
+    var page = document.getElementById('page-clients');
+    var onAgencyTab = page && page.classList.contains('active') && global.ClientsHub && global.ClientsHub.current() === 'agency';
+    if (!acc.inside_workspace && !onAgencyTab) {
       await loadInvites();
       showBanner();
     }
-    if (acc.can_open && !acc.inside_workspace) {
-      document.querySelectorAll('.nav-item[data-page="clients"]').forEach(function (el) { el.style.display = ''; });
-    }
-    // Restaurada desde el hash antes de tener sesión: montarla ahora.
-    var page = document.getElementById('page-agency');
-    if (page && page.classList.contains('active') && !state.root) show();
   }
-  document.addEventListener('predictable:profile-ready', syncNav);
-  if (global.currentUser) syncNav();
+  document.addEventListener('predictable:profile-ready', syncBanner);
+  if (global.currentUser) syncBanner();
 
   global.Agency = {
     show: show,
+    ensureCss: injectCss,
+    getAccess: loadAccess,
     _test: { summarizeUsage: summarizeUsage, usageCsv: usageCsv, usageCategory: usageCategory },
   };
 })(window);

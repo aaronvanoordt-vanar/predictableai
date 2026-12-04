@@ -438,10 +438,27 @@
   // única, igual que Intelligence Hub y Contexto); solo el subtítulo y las
   // acciones cambian según la vista (grid vs. dashboard de un cliente).
   var DEFAULT_SUB = 'Gestiona tus clientes: status, materiales y métricas de CRM.';
-  function setTopbarSub(text) {
-    var el = document.getElementById('clients-topbar-sub');
-    if (el) el.textContent = text || DEFAULT_SUB;
+  // Clientes tiene pestañas (js/clients-hub.js): la cabecera solo es de este
+  // módulo mientras «Mis clientes» está a la vista.
+  function mineVisible() {
+    var pane = document.getElementById('clients-pane-mine');
+    return !pane || !pane.hidden;
   }
+  // El bloque de créditos/consumo de la agencia va debajo de la cuadrícula,
+  // no dentro del dashboard de un cliente.
+  function toggleAgencyBlock(on) {
+    var el = document.getElementById('agency-spaces-shell');
+    if (el) el.hidden = !on;
+  }
+  var lastSub = null;
+  function setTopbarSub(text) {
+    lastSub = text || DEFAULT_SUB;
+    if (!mineVisible()) return;
+    var el = document.getElementById('clients-topbar-sub');
+    if (el) el.textContent = lastSub;
+  }
+  // Las acciones se escriben siempre; js/clients-hub.js las oculta en las
+  // otras pestañas.
   function setTopbarActions(html) {
     var el = document.getElementById('clients-topbar-actions');
     if (el) el.innerHTML = html || '';
@@ -453,6 +470,7 @@
   async function showGrid() {
     state.view = 'grid';
     state.current = null;
+    toggleAgencyBlock(true);
     renderGridSkeleton();
     try {
       state.clients = await fetchClients();
@@ -462,74 +480,6 @@
     } catch (e) {
       state.body.innerHTML = '<div class="cl-empty">⚠ No se pudieron cargar los clientes: ' + esc(e.message || e) + '</div>';
     }
-    loadAccounts();
-  }
-
-  // ── Cuentas registradas (solo equipo @vanarsi.com) ─────────────────────
-  // El RPC platform_list_accounts (migración 20260923000006) valida en el
-  // servidor que quien llama sea del equipo; a cualquier otro le responde
-  // 42501 y esta sección simplemente no aparece. Las contraseñas no existen en
-  // texto plano (Supabase Auth guarda solo el hash bcrypt), así que no hay
-  // columna de contraseña.
-
-  var PROVIDER_LABEL = { email: 'Correo y contraseña', google: 'Google' };
-
-  async function loadAccounts() {
-    if (state.view !== 'grid' || !state.body) return;
-    var res;
-    try { res = await sb().rpc('platform_list_accounts'); } catch (e) { return; }
-    if (res.error || !Array.isArray(res.data) || state.view !== 'grid') return;
-    state.accounts = res.data;
-    state.accountsQuery = '';
-    var host = document.getElementById('cl-accounts');
-    if (!host) {
-      host = document.createElement('section');
-      host.id = 'cl-accounts';
-      host.className = 'cl-accounts';
-      state.body.appendChild(host);
-    }
-    host.innerHTML =
-      '<div class="cl-acc-head">' +
-        '<div><div class="cl-acc-title">Cuentas registradas</div>' +
-        '<div class="cl-acc-sub">' + res.data.length + ' cuenta' + (res.data.length === 1 ? '' : 's') +
-          ' en Predictable · solo visible para el equipo @vanarsi.com</div></div>' +
-        '<input class="cl-acc-search" id="cl-acc-search" type="search" placeholder="Buscar por correo, nombre o empresa">' +
-      '</div>' +
-      '<div class="cl-acc-wrap"><table class="cl-acc-table"><thead><tr>' +
-        '<th>Correo</th><th>Nombre</th><th>Empresa</th><th>Acceso</th><th>Registro</th><th>Último acceso</th><th>Créditos</th>' +
-      '</tr></thead><tbody id="cl-acc-rows"></tbody></table></div>';
-    renderAccountRows();
-    host.querySelector('#cl-acc-search').addEventListener('input', function (e) {
-      state.accountsQuery = String(e.target.value || '').trim().toLowerCase();
-      renderAccountRows();
-    });
-  }
-
-  function renderAccountRows() {
-    var tbody = document.getElementById('cl-acc-rows');
-    if (!tbody) return;
-    var q = state.accountsQuery;
-    var rows = (state.accounts || []).filter(function (a) {
-      if (!q) return true;
-      return [a.email, a.full_name, a.company].some(function (v) { return v && String(v).toLowerCase().indexOf(q) !== -1; });
-    });
-    if (!rows.length) {
-      tbody.innerHTML = '<tr><td colspan="7" class="cl-acc-none">Ninguna cuenta coincide con la búsqueda.</td></tr>';
-      return;
-    }
-    tbody.innerHTML = rows.map(function (a) {
-      var provider = PROVIDER_LABEL[a.provider] || a.provider || '—';
-      return '<tr>' +
-        '<td class="cl-acc-email">' + esc(a.email || '—') +
-          (a.email_confirmed ? '' : ' <span class="cl-chip cl-st-amber">Sin confirmar</span>') + '</td>' +
-        '<td>' + esc(a.full_name || '—') + '</td>' +
-        '<td>' + esc(a.company || '—') + '</td>' +
-        '<td>' + esc(provider) + '</td>' +
-        '<td>' + esc(a.created_at ? new Date(a.created_at).toLocaleDateString((window.i18n ? i18n.locale() : 'es-MX'), { day: 'numeric', month: 'short', year: 'numeric' }) : '—') + '</td>' +
-        '<td>' + esc(a.last_sign_in_at ? fmtDateTime(a.last_sign_in_at) : 'Nunca') + '</td>' +
-        '<td class="cl-acc-num">' + (a.unlimited ? 'Ilimitados' : esc(a.balance == null ? '—' : a.balance)) + '</td>' +
-      '</tr>';
-    }).join('');
   }
 
   function renderGridSkeleton() {
@@ -621,6 +571,7 @@
 
   async function openClient(id) {
     state.view = 'detail';
+    toggleAgencyBlock(false);
     setTopbarSub('Cargando dashboard…');
     setTopbarActions('');
     state.body.innerHTML = '';
@@ -1086,6 +1037,7 @@
       if (!state.built) return;
       // siempre re-carga la cuadrícula al entrar (estado fresco)
       if (state.view !== 'detail' || !state.current) showGrid();
+      else setTopbarSub(lastSub);
     },
   };
 })();

@@ -2008,23 +2008,20 @@ html[data-theme="dark"] { --sk-sheen: rgba(255,255,255,0.06); }
 
   <div class="sidebar-nav">
 
-    <!-- OPERAR -->
-    <div class="sidebar-section">
-      <div class="lbl">Operar</div>
-    </div>
+    <!-- Inicio (2026-12-04, pedido del dueño): Dashboard y Clientes van arriba,
+         sin sección; el sidebar queda con los tres módulos (Inteligencia,
+         Prospección, Ventas) más Conectar. Ya no hay grupo «Operar». -->
     <div class="nav-item active" data-page="dashboard" onclick="nav(this,'dashboard')">
       <svg class="nav-icon" fill="none" viewBox="0 0 16 16"><rect x="1" y="1" width="6" height="6" rx="1.5" fill="currentColor" opacity=".7"/><rect x="9" y="1" width="6" height="6" rx="1.5" fill="currentColor"/><rect x="1" y="9" width="6" height="6" rx="1.5" fill="currentColor"/><rect x="9" y="9" width="6" height="6" rx="1.5" fill="currentColor" opacity=".7"/></svg>
       Dashboard
     </div>
-    <div class="nav-item" data-page="clients" onclick="nav(this,'clients');if(window.clientsModule)window.clientsModule.show()">
-      <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 16 16" stroke-width="1.5"><rect x="1.5" y="1.5" width="5.5" height="5.5" rx="1.2"/><rect x="9" y="1.5" width="5.5" height="5.5" rx="1.2"/><rect x="1.5" y="9" width="5.5" height="5.5" rx="1.2"/><rect x="9" y="9" width="5.5" height="5.5" rx="1.2"/></svg>
-      Clientes
-    </div>
-    <!-- Agencia (2026-10-17, js/agency.js): créditos repartidos a los espacios
-         de clientes, consumo por cliente (CSV) y ficha del directorio. -->
-    <div class="nav-item" data-page="agency" onclick="nav(this,'agency');if(window.Agency)window.Agency.show()">
+    <!-- Clientes (2026-12-04): Clientes + Agencia fusionados en una página con
+         pestañas (js/clients-hub.js): Mis clientes · Cuentas de Predictable ·
+         Agencia. Para una cuenta que no es del equipo ni agencia aprobada la
+         entrada se llama «Agencia» y solo muestra esa pestaña. -->
+    <div class="nav-item" data-page="clients" style="display:none" onclick="nav(this,'clients');if(window.ClientsHub)window.ClientsHub.show()">
       <svg class="nav-icon" fill="none" stroke="currentColor" viewBox="0 0 16 16" stroke-width="1.5"><circle cx="5" cy="5" r="2.2"/><circle cx="11" cy="5" r="2.2"/><path d="M1.5 13.5c0-2 1.6-3.5 3.5-3.5s3.5 1.5 3.5 3.5M7.5 13.5c0-2 1.6-3.5 3.5-3.5s3.5 1.5 3.5 3.5"/></svg>
-      Agencia
+      <span id="nav-clients-label">Clientes</span>
     </div>
 
     <!-- INTELIGENCIA -->
@@ -2370,15 +2367,27 @@ html[data-theme="dark"] { --sk-sheen: rgba(255,255,255,0.06); }
 
 <!-- ═══════ PAGE: MI OVERVIEW ═══════ -->
 <!-- RADAR: descubrimiento de empresas target con IA (módulo js/radar.js) -->
+<!-- ═══════ PAGE: CLIENTES (js/clients-hub.js: pestañas; js/clients.js,
+     js/agency.js y js/platform-accounts.js pintan cada una) ═══════ -->
 <div class="page fade-in" id="page-clients" style="padding:0;gap:0;">
   <div class="topbar">
     <div>
-      <div class="topbar-title">Clientes</div>
+      <div class="topbar-title" id="clients-topbar-title">Clientes</div>
       <div class="topbar-sub" id="clients-topbar-sub">Gestiona tus clientes: status, materiales y métricas de CRM.</div>
     </div>
     <div class="topbar-actions" id="clients-topbar-actions"></div>
   </div>
-  <div id="clients-shell"></div>
+  <div class="cl-tabs" id="clients-tabs" role="tablist" aria-label="Secciones de clientes" hidden></div>
+  <div id="clients-pane-mine" role="tabpanel" aria-labelledby="clients-tab-mine">
+    <div id="clients-shell"></div>
+    <div id="agency-spaces-shell"></div>
+  </div>
+  <div id="clients-pane-accounts" role="tabpanel" aria-labelledby="clients-tab-accounts" hidden>
+    <div id="accounts-shell"></div>
+  </div>
+  <div id="clients-pane-agency" role="tabpanel" aria-labelledby="clients-tab-agency" hidden>
+    <div id="agency-shell"></div>
+  </div>
 </div>
 
 <div class="page fade-in" id="page-radar" style="padding:0;gap:0;">
@@ -2449,17 +2458,6 @@ html[data-theme="dark"] { --sk-sheen: rgba(255,255,255,0.06); }
     </div>
   </div>
   <div id="automations-shell"></div>
-</div>
-
-<!-- ═══════ PAGE: AGENCIA (js/agency.js) ═══════ -->
-<div class="page fade-in" id="page-agency" style="padding:0;gap:0;">
-  <div class="topbar">
-    <div>
-      <div class="topbar-title">Agencia</div>
-      <div class="topbar-sub">Reparte créditos a los espacios de tus clientes y ve cuánto gastó cada uno</div>
-    </div>
-  </div>
-  <div id="agency-shell"></div>
 </div>
 
 <!-- ═══════ PAGE: WARM UP (js/warmup.js) ═══════ -->
@@ -3343,8 +3341,10 @@ html[data-theme="dark"] { --sk-sheen: rgba(255,255,255,0.06); }
 <script src="js/warmup.js?v=20261117"></script>
 <script src="js/radar.js?v=20261017"></script>
 <script src="js/radar-live.js?v=20261017"></script>
-<script src="js/clients.js?v=20260824-sheets"></script>
-<script src="js/agency.js?v=20261124b"></script>
+<script src="js/clients.js?v=20261204"></script>
+<script src="js/agency.js?v=20261204"></script>
+<script src="js/platform-accounts.js?v=20261204"></script>
+<script src="js/clients-hub.js?v=20261204"></script>
 <!-- AI Sales Coach en vivo: playbook por fase → ventana flotante y capa instantánea → los dos caminos (bot / captura local) -->
 <script src="js/coach-playbook.js?v=20261116"></script>
 <script src="js/coach-live.js?v=20261125b"></script>
@@ -4207,6 +4207,9 @@ window.addEventListener('DOMContentLoaded', () => {
   let cmpView = hash === 'bandeja' ? 'inbox' : hash === 'llamadas' ? 'calls' : hash === 'canales' ? 'channels' : null;
   let proTab = PRO_HASH_ALIASES[hash];
   if (proTab) hash = 'pro-main';
+  // Agencia vive dentro de Clientes desde el 2026-12-04 (js/clients-hub.js).
+  let clientsTab = null;
+  if (hash === 'agency') { hash = 'clients'; clientsTab = 'agency'; }
 
   // Formato "pro-main:tabId" que nav()/switchTab() escriben en el hash en
   // cada navegación (vía history.replaceState) — respaldo que sobrevive un
@@ -4224,6 +4227,7 @@ window.addEventListener('DOMContentLoaded', () => {
       if (last && last !== 'dashboard') hash = last;
     } catch (e) {}
     if (!hash) return;
+    if (hash === 'agency') { hash = 'clients'; clientsTab = 'agency'; }
   }
 
   if (hash === 'pro-main' && !proTab) {
@@ -4259,9 +4263,8 @@ window.addEventListener('DOMContentLoaded', () => {
     if (proTab && window.prospecting) window.prospecting.show(proTab);
     // Páginas con shell propio: montarlas también al restaurar (el onclick
     // del nav-item no corre en este camino).
-    if (hash === 'clients' && window.clientsModule) window.clientsModule.show();
+    if (hash === 'clients' && window.ClientsHub) window.ClientsHub.show(clientsTab);
     if (hash === 'agenda' && window.scheduling) window.scheduling.show();
-    if (hash === 'agency' && window.Agency) window.Agency.show();
     if (hash === 'warmup' && window.warmup) window.warmup.show();
   }, 0);
 });
