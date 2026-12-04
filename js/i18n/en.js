@@ -8,6 +8,9 @@
  */
 window.I18N_DICTS = window.I18N_DICTS || {};
 window.I18N_DICTS.en = Object.assign(window.I18N_DICTS.en || {}, {
+  // Personas — Crecimiento y equipo (2026-12-04)
+  "Limpiar crecimiento y equipo": "Clear growth and team",
+  "Limpiar industria y keywords": "Clear industry and keywords",
   // Empresas — filtros de la API de Apollo (2026-12-04)
   "Crecimiento y equipo": "Growth and team",
   "Crecimiento de empleados (%)": "Employee growth (%)",

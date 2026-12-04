@@ -753,7 +753,7 @@
       jobs_min: '', jobs_max: '', job_posted_min: '', job_posted_max: '',
       // Experiencia
       years_title_min: '', years_title_max: '', yoe_min: '', yoe_max: '',
-      // Avanzado
+      // Crecimiento y equipo + códigos NAICS/SIC (en Industria)
       dept_counts: [], // [{key,min,max}]
       growth_min: '', growth_max: '', growth_months: '',
       naics_codes: [], not_naics_codes: [], sic_codes: [], not_sic_codes: [],
@@ -876,8 +876,11 @@
     });
     if (Object.keys(dep).length) p.organization_department_or_subdepartment_counts = dep;
     var gr = range(f.growth_min, f.growth_max);
-    if (gr) p.organization_headcount_growth_range = gr;
-    if (num(f.growth_months) != null) p.organization_headcount_growth_past_n_months = Math.round(num(f.growth_months));
+    if (gr) {
+      p.organization_headcount_growth_range = gr;
+      // Apollo mide el crecimiento en una ventana: sin meses, 12 (igual que Empresas).
+      p.organization_headcount_growth_past_n_months = num(f.growth_months) != null ? Math.max(1, Math.round(num(f.growth_months))) : 12;
+    }
     return p;
   }
 
@@ -1472,10 +1475,61 @@
       }));
     }, false, ['revenue_min', 'revenue_max']);
 
+    // 5c. Crecimiento y equipo (mismos filtros que Empresas)
+    section('Crecimiento y equipo', function (x) {
+      var deptActive = (x.dept_counts || []).filter(function (r) { return r && r.key && (r.min !== '' || r.max !== ''); }).length;
+      return deptActive + scalarCount(['growth_min', 'growth_max']);
+    }, function (body) {
+      body.appendChild(lbl('Crecimiento de empleados (%)'));
+      body.appendChild(minMaxRow(
+        boundInput({ type: 'number', placeholder: 'Mín %', get: function () { return f().growth_min; }, set: function (v) { f().growth_min = v; }, onChange: changed }),
+        boundInput({ type: 'number', placeholder: 'Máx %', get: function () { return f().growth_max; }, set: function (v) { f().growth_max = v; }, onChange: changed })
+      ));
+      body.appendChild(lbl('En los últimos N meses'));
+      body.appendChild(boundInput({
+        type: 'number', placeholder: 'Ej. 6 (si lo dejas vacío, 12)', attrs: { min: '1' },
+        get: function () { return f().growth_months; }, set: function (v) { f().growth_months = v; }, onChange: changed,
+      }));
+      body.appendChild(h('div', { class: 'pros-hint', text: 'Por ejemplo, de 10 a 100 = empresas que crecieron entre 10 % y 100 %.' }));
+      body.appendChild(lbl('Empleados por departamento'));
+      var rowsWrap = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
+      function renderDeptRows() {
+        rowsWrap.innerHTML = '';
+        f().dept_counts.forEach(function (row, idx) {
+          var sel = h('select', null);
+          DEPT_OPTIONS.forEach(function (o) {
+            var opt = h('option', { value: o.value, text: o.label });
+            if (o.value === row.key) opt.selected = true;
+            sel.appendChild(opt);
+          });
+          sel.addEventListener('change', function () { row.key = sel.value; changed(); });
+          var minI = h('input', { type: 'number', placeholder: 'Mín', min: '0', style: 'width:64px' });
+          minI.value = row.min || '';
+          minI.addEventListener('input', function () { row.min = minI.value; changed(); });
+          var maxI = h('input', { type: 'number', placeholder: 'Máx', min: '0', style: 'width:64px' });
+          maxI.value = row.max || '';
+          maxI.addEventListener('input', function () { row.max = maxI.value; changed(); });
+          var rm = h('button', { type: 'button', class: 'pros-tag-x', 'aria-label': 'Quitar departamento', text: '×' });
+          rm.addEventListener('click', function () { f().dept_counts.splice(idx, 1); renderDeptRows(); changed(); });
+          rowsWrap.appendChild(h('div', { class: 'pros-minmax' }, sel, minI, maxI, rm));
+        });
+      }
+      renderDeptRows();
+      body.appendChild(rowsWrap);
+      var addBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '+ Agregar departamento' });
+      addBtn.addEventListener('click', function () {
+        f().dept_counts.push({ key: 'c_suite', min: '', max: '' });
+        renderDeptRows(); changed();
+      });
+      body.appendChild(addBtn);
+      body.appendChild(h('div', { class: 'pros-hint', text: 'Ej. Ventas con 10 a 50 personas.' }));
+    }, false, ['dept_counts', 'growth_min', 'growth_max', 'growth_months']);
+
     // 6. Industria y keywords
     section('Industria y keywords', function (x) {
       return x.industry_tags.length + x.q_organization_keyword_tags.length + x.market_segments.length +
-        (x.q_keywords && String(x.q_keywords).trim() ? 1 : 0);
+        (x.q_keywords && String(x.q_keywords).trim() ? 1 : 0) +
+        x.naics_codes.length + x.not_naics_codes.length + x.sic_codes.length + x.not_sic_codes.length;
     }, function (body) {
       body.appendChild(lbl('Industrias'));
       body.appendChild(comboInput({
@@ -1495,13 +1549,34 @@
         placeholder: 'Ej. B2B, Enterprise',
         get: function () { return f().market_segments; }, onChange: changed,
       }));
+      body.appendChild(h('div', { class: 'pros-hint', text: 'Se compara con las etiquetas y el nombre de la empresa.' }));
       body.appendChild(lbl('Búsqueda libre'));
       body.appendChild(boundInput({
         placeholder: 'Texto libre sobre la persona o empresa',
         get: function () { return f().q_keywords; },
         set: function (v) { f().q_keywords = v; }, onChange: changed,
       }));
-    }, false, ['industry_tags', 'q_organization_keyword_tags', 'market_segments', 'q_keywords']);
+      body.appendChild(lbl('Códigos NAICS'));
+      body.appendChild(tagInput({
+        placeholder: 'Ej. 541511', normalize: digitsOnly,
+        get: function () { return f().naics_codes; }, onChange: changed,
+      }));
+      body.appendChild(lbl('Excluir códigos NAICS'));
+      body.appendChild(tagInput({
+        placeholder: 'Ej. 522110', normalize: digitsOnly,
+        get: function () { return f().not_naics_codes; }, onChange: changed,
+      }));
+      body.appendChild(lbl('Códigos SIC'));
+      body.appendChild(tagInput({
+        placeholder: 'Ej. 7372', normalize: digitsOnly,
+        get: function () { return f().sic_codes; }, onChange: changed,
+      }));
+      body.appendChild(lbl('Excluir códigos SIC'));
+      body.appendChild(tagInput({
+        placeholder: 'Ej. 6021', normalize: digitsOnly,
+        get: function () { return f().not_sic_codes; }, onChange: changed,
+      }));
+    }, false, ['industry_tags', 'q_organization_keyword_tags', 'market_segments', 'q_keywords', 'naics_codes', 'not_naics_codes', 'sic_codes', 'not_sic_codes']);
 
     // 7. Empresa
     section('Empresa', function (x) { return x.q_organization_domains_list.length + x.person_linkedin_urls.length; }, function (body) {
@@ -1596,74 +1671,6 @@
       ));
     }, false, ['years_title_min', 'years_title_max', 'yoe_min', 'yoe_max']);
 
-    // 12. Avanzado
-    section('Avanzado', function (x) {
-      var deptActive = (x.dept_counts || []).filter(function (r) { return r && r.key && (r.min !== '' || r.max !== ''); }).length;
-      return deptActive + scalarCount(['growth_min', 'growth_max', 'growth_months']) +
-        x.naics_codes.length + x.not_naics_codes.length + x.sic_codes.length + x.not_sic_codes.length;
-    }, function (body) {
-      body.appendChild(lbl('Headcount por departamento'));
-      var rowsWrap = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
-      function renderDeptRows() {
-        rowsWrap.innerHTML = '';
-        f().dept_counts.forEach(function (row, idx) {
-          var sel = h('select', null);
-          DEPT_OPTIONS.forEach(function (o) {
-            var opt = h('option', { value: o.value, text: o.label });
-            if (o.value === row.key) opt.selected = true;
-            sel.appendChild(opt);
-          });
-          sel.addEventListener('change', function () { row.key = sel.value; changed(); });
-          var minI = h('input', { type: 'number', placeholder: 'Mín', min: '0', style: 'width:64px' });
-          minI.value = row.min || '';
-          minI.addEventListener('input', function () { row.min = minI.value; changed(); });
-          var maxI = h('input', { type: 'number', placeholder: 'Máx', min: '0', style: 'width:64px' });
-          maxI.value = row.max || '';
-          maxI.addEventListener('input', function () { row.max = maxI.value; changed(); });
-          var rm = h('button', { type: 'button', class: 'pros-tag-x', 'aria-label': 'Quitar departamento', text: '×' });
-          rm.addEventListener('click', function () { f().dept_counts.splice(idx, 1); renderDeptRows(); changed(); });
-          rowsWrap.appendChild(h('div', { class: 'pros-minmax' }, sel, minI, maxI, rm));
-        });
-      }
-      renderDeptRows();
-      body.appendChild(rowsWrap);
-      var addBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: '+ Agregar departamento' });
-      addBtn.addEventListener('click', function () {
-        f().dept_counts.push({ key: 'c_suite', min: '', max: '' });
-        renderDeptRows(); changed();
-      });
-      body.appendChild(addBtn);
-      body.appendChild(lbl('Crecimiento de headcount (%)'));
-      body.appendChild(minMaxRow(
-        boundInput({ type: 'number', placeholder: 'Mín %', get: function () { return f().growth_min; }, set: function (v) { f().growth_min = v; }, onChange: changed }),
-        boundInput({ type: 'number', placeholder: 'Máx %', get: function () { return f().growth_max; }, set: function (v) { f().growth_max = v; }, onChange: changed })
-      ));
-      body.appendChild(lbl('En los últimos N meses'));
-      body.appendChild(boundInput({
-        type: 'number', placeholder: 'Ej. 6', attrs: { min: '1' },
-        get: function () { return f().growth_months; }, set: function (v) { f().growth_months = v; }, onChange: changed,
-      }));
-      body.appendChild(lbl('Códigos NAICS (incluir)'));
-      body.appendChild(tagInput({
-        placeholder: 'Ej. 541511', normalize: digitsOnly,
-        get: function () { return f().naics_codes; }, onChange: changed,
-      }));
-      body.appendChild(lbl('Códigos NAICS (excluir)'));
-      body.appendChild(tagInput({
-        placeholder: 'Ej. 522110', normalize: digitsOnly,
-        get: function () { return f().not_naics_codes; }, onChange: changed,
-      }));
-      body.appendChild(lbl('Códigos SIC (incluir)'));
-      body.appendChild(tagInput({
-        placeholder: 'Ej. 7372', normalize: digitsOnly,
-        get: function () { return f().sic_codes; }, onChange: changed,
-      }));
-      body.appendChild(lbl('Códigos SIC (excluir)'));
-      body.appendChild(tagInput({
-        placeholder: 'Ej. 6021', normalize: digitsOnly,
-        get: function () { return f().not_sic_codes; }, onChange: changed,
-      }));
-    }, false, ['dept_counts', 'growth_min', 'growth_max', 'growth_months', 'naics_codes', 'not_naics_codes', 'sic_codes', 'not_sic_codes']);
 
     // Footer
     var searchBtn = h('button', { type: 'button', class: 'btn btn-primary', style: 'width:100%;justify-content:center', text: 'Buscar' });
