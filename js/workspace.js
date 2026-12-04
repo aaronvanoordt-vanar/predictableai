@@ -49,12 +49,6 @@
   function clearUserCaches(landing) {
     try {
       USER_CACHE_KEYS.forEach(function (k) { localStorage.removeItem(k); });
-      var doomed = [];
-      for (var i = 0; i < localStorage.length; i++) {
-        var k = localStorage.key(i);
-        if (k && k.indexOf('predictable_miforms_popup_seen') === 0) doomed.push(k);
-      }
-      doomed.forEach(function (k) { localStorage.removeItem(k); });
       if (landing) localStorage.setItem('predictable_last_section', landing);
     } catch (e) { /* almacenamiento bloqueado */ }
   }

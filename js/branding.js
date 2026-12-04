@@ -769,7 +769,7 @@
   }
 
   function refreshLauncher() {
-    var host = $('miforms-launcher');
+    var host = $('brand-launcher-slot');
     var existing = $('pb-launcher-btn');
     var p = global.currentProfile;
     var show = state.claimed === false && !isComplete(p);
