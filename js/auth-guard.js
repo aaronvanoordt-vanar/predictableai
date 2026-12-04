@@ -73,26 +73,11 @@
       window.currentUser = user;
       window.currentProfile = profile;
 
-      // Clients es una herramienta interna del equipo de predictable.ai
-      // (facturación/CRM de vanarsi.com) — el resto de las cuentas (clientes
-      // de la plataforma) no debe verla ni poder entrar a ella. Esto solo
-      // esconde la entrada del menú: el acceso real lo deciden las políticas
-      // RLS de `clients` (can_view_client / can_manage_client).
-      const isVanarsiTeam = /@vanarsi\.com$/i.test(user.email || '');
-      if (!isVanarsiTeam) {
-        document.querySelectorAll('.nav-item[data-page="clients"]').forEach(function (el) {
-          el.style.display = 'none';
-        });
-        const clientsPage = document.getElementById('page-clients');
-        if (clientsPage && clientsPage.classList.contains('active') && typeof window.nav === 'function') {
-          window.nav(document.querySelector('.nav-item[data-page="dashboard"]'), 'dashboard');
-        }
-        try {
-          if (localStorage.getItem('predictable_last_section') === 'clients') {
-            localStorage.setItem('predictable_last_section', 'dashboard');
-          }
-        } catch (e) {}
-      }
+      // La entrada «Clientes» (Clientes + Agencia, 2026-12-04) nace oculta en
+      // index.html y la muestra js/clients-hub.js según my_workspace_access:
+      // el equipo ve sus tres pestañas, una agencia aprobada Mis clientes y
+      // Agencia, cualquier otra cuenta solo Agencia. El acceso real a los
+      // datos lo siguen decidiendo las políticas RLS de `clients`.
 
       document.documentElement.style.visibility = '';
       announceProfile();
