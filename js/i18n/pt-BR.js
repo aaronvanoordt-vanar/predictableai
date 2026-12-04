@@ -10,6 +10,24 @@
  */
 window.I18N_DICTS = window.I18N_DICTS || {};
 window.I18N_DICTS['pt-BR'] = {
+  // Prospección — Facturación anual (2026-12-04)
+  "Limpiar facturación anual": "Limpar faturamento anual",
+  "Limpiar año de fundación": "Limpar ano de fundação",
+  "Rangos (USD)": "Faixas (USD)",
+  "Rango propio (USD)": "Faixa personalizada (USD)",
+  "Menos de 1 M": "Menos de 1 mi",
+  "1 M – 10 M": "1 mi – 10 mi",
+  "10 M – 50 M": "10 mi – 50 mi",
+  "50 M – 100 M": "50 mi – 100 mi",
+  "100 M – 500 M": "100 mi – 500 mi",
+  "500 M – 1.000 M": "500 mi – 1 bi",
+  "Más de 1.000 M": "Mais de 1 bi",
+  "Entre {0} y {1} al año.": "Entre {0} e {1} por ano.",
+  "Desde {0} al año.": "A partir de {0} por ano.",
+  "Hasta {0} al año.": "Até {0} por ano.",
+  "US$ {0} M": "US$ {0} mi",
+  "US$ {0} mil M": "US$ {0} bi",
+  "Elige un rango o escribe el tuyo. Las empresas sin facturación conocida quedan fuera al filtrar.": "Escolha uma faixa ou digite a sua. Empresas sem faturamento conhecido ficam de fora ao filtrar.",
   // Campañas — volver a enrolar (2026-11-25)
   "Todos los leads de la lista ya están en esta campaña y siguen en curso, respondieron o se dieron de baja.": "Todos os leads da lista já estão nesta campanha e seguem em andamento, responderam ou cancelaram a inscrição.",
   "Volver a enrolar": "Inscrever novamente",

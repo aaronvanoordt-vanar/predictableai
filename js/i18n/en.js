@@ -8,6 +8,25 @@
  */
 window.I18N_DICTS = window.I18N_DICTS || {};
 window.I18N_DICTS.en = Object.assign(window.I18N_DICTS.en || {}, {
+  // Prospección — Facturación anual (2026-12-04)
+  "Limpiar facturación anual": "Clear annual revenue",
+  "Limpiar año de fundación": "Clear year founded",
+  "Rangos (USD)": "Ranges (USD)",
+  "Rango propio (USD)": "Custom range (USD)",
+  "Menos de 1 M": "Less than $1M",
+  "1 M – 10 M": "$1M – $10M",
+  "10 M – 50 M": "$10M – $50M",
+  "50 M – 100 M": "$50M – $100M",
+  "100 M – 500 M": "$100M – $500M",
+  "500 M – 1.000 M": "$500M – $1B",
+  "Más de 1.000 M": "More than $1B",
+  "Entre {0} y {1} al año.": "Between {0} and {1} per year.",
+  "Desde {0} al año.": "From {0} per year.",
+  "Hasta {0} al año.": "Up to {0} per year.",
+  "US$ {0} M": "US${0}M",
+  "US$ {0} mil M": "US${0}B",
+  "US$ {0}": "US${0}",
+  "Elige un rango o escribe el tuyo. Las empresas sin facturación conocida quedan fuera al filtrar.": "Pick a range or type your own. Companies with unknown revenue are excluded when filtering.",
   // Campañas — volver a enrolar (2026-11-25)
   "Todos los leads de la lista ya están en esta campaña y siguen en curso, respondieron o se dieron de baja.": "All leads in the list are already in this campaign and are still in progress, replied or unsubscribed.",
   "Volver a enrolar": "Re-enroll",

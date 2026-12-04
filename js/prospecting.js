@@ -1385,6 +1385,72 @@
       }));
     }, false, ['organization_num_employees_ranges']);
 
+    // 5b. Facturación anual (como el filtro «Revenue» de Apollo): rangos
+    // rápidos que fijan mín/máx + rango propio en USD. Mismas claves que
+    // antes (revenue_min/revenue_max → revenue_range), así las búsquedas
+    // guardadas, el brief y el enlace de Apollo siguen funcionando.
+    section('Facturación anual', function () {
+      return scalarCount(['revenue_min', 'revenue_max']) ? 1 : 0;
+    }, function (body) {
+      var M = 1000000;
+      var presets = [
+        { label: 'Menos de 1 M', min: '', max: String(M) },
+        { label: '1 M – 10 M', min: String(M), max: String(10 * M) },
+        { label: '10 M – 50 M', min: String(10 * M), max: String(50 * M) },
+        { label: '50 M – 100 M', min: String(50 * M), max: String(100 * M) },
+        { label: '100 M – 500 M', min: String(100 * M), max: String(500 * M) },
+        { label: '500 M – 1.000 M', min: String(500 * M), max: String(1000 * M) },
+        { label: 'Más de 1.000 M', min: String(1000 * M), max: '' },
+      ];
+      function cur() { return { min: String(f().revenue_min == null ? '' : f().revenue_min), max: String(f().revenue_max == null ? '' : f().revenue_max) }; }
+      var chips = h('div', { class: 'pros-chips' });
+      var minIn, maxIn;
+      var summary = h('div', { class: 'pros-hint' });
+      function money(v) {
+        var n = Number(v);
+        if (!isFinite(n)) return '';
+        var fmt = function (x) { return window.i18n && window.i18n.formatNumber ? window.i18n.formatNumber(x) : String(x); };
+        if (n >= 1000 * M) return 'US$ ' + fmt(Math.round(n / (1000 * M) * 10) / 10) + ' mil M';
+        if (n >= M) return 'US$ ' + fmt(Math.round(n / M * 10) / 10) + ' M';
+        return 'US$ ' + fmt(n);
+      }
+      function paint() {
+        var c = cur();
+        Array.prototype.forEach.call(chips.children, function (el, i) {
+          var on = presets[i].min === c.min && presets[i].max === c.max;
+          el.classList.toggle('active', on);
+          el.setAttribute('aria-pressed', on ? 'true' : 'false');
+        });
+        if (minIn && document.activeElement !== minIn) minIn.value = c.min;
+        if (maxIn && document.activeElement !== maxIn) maxIn.value = c.max;
+        var lo = c.min !== '' ? money(c.min) : '', hi = c.max !== '' ? money(c.max) : '';
+        summary.textContent = lo && hi ? 'Entre ' + lo + ' y ' + hi + ' al año.'
+          : lo ? 'Desde ' + lo + ' al año.'
+          : hi ? 'Hasta ' + hi + ' al año.'
+          : 'Elige un rango o escribe el tuyo. Las empresas sin facturación conocida quedan fuera al filtrar.';
+      }
+      presets.forEach(function (p) {
+        var b = h('span', { class: 'seniority-tag', role: 'button', tabindex: '0', text: p.label });
+        function pick() {
+          var c = cur(), on = p.min === c.min && p.max === c.max;
+          f().revenue_min = on ? '' : p.min;
+          f().revenue_max = on ? '' : p.max;
+          paint(); changed();
+        }
+        b.addEventListener('click', pick);
+        b.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+        chips.appendChild(b);
+      });
+      body.appendChild(lbl('Rangos (USD)'));
+      body.appendChild(chips);
+      body.appendChild(lbl('Rango propio (USD)'));
+      minIn = boundInput({ type: 'number', placeholder: 'Mín', attrs: { min: '0', step: '100000' }, get: function () { return f().revenue_min; }, set: function (v) { f().revenue_min = v; }, onChange: function () { paint(); changed(); } });
+      maxIn = boundInput({ type: 'number', placeholder: 'Máx', attrs: { min: '0', step: '100000' }, get: function () { return f().revenue_max; }, set: function (v) { f().revenue_max = v; }, onChange: function () { paint(); changed(); } });
+      body.appendChild(minMaxRow(minIn, maxIn));
+      body.appendChild(summary);
+      paint();
+    }, false, ['revenue_min', 'revenue_max']);
+
     // 6. Industria y keywords
     section('Industria y keywords', function (x) {
       return x.industry_tags.length + x.q_organization_keyword_tags.length + x.market_segments.length +
@@ -1451,17 +1517,11 @@
       body.appendChild(h('div', { class: 'pros-hint', text: 'Se normaliza al slug de Apollo (minúsculas, espacios y puntos → guion bajo).' }));
     }, false, ['tech_any', 'tech_all', 'tech_not']);
 
-    // 9. Financiero
-    section('Financiero', function (x) {
-      return scalarCount(['revenue_min', 'revenue_max', 'founded_min', 'founded_max']) +
+    // 9. Año de fundación (la facturación tiene sección propia, arriba)
+    section('Año de fundación', function (x) {
+      return scalarCount(['founded_min', 'founded_max']) +
         (x.organization_include_unknown_founded_year ? 1 : 0);
     }, function (body) {
-      body.appendChild(lbl('Ingresos anuales (USD)'));
-      body.appendChild(minMaxRow(
-        boundInput({ type: 'number', placeholder: 'Mín', get: function () { return f().revenue_min; }, set: function (v) { f().revenue_min = v; }, onChange: changed }),
-        boundInput({ type: 'number', placeholder: 'Máx', get: function () { return f().revenue_max; }, set: function (v) { f().revenue_max = v; }, onChange: changed })
-      ));
-      body.appendChild(lbl('Año de fundación'));
       body.appendChild(minMaxRow(
         boundInput({ type: 'number', placeholder: 'Desde', attrs: { min: '1800', max: '2100' }, get: function () { return f().founded_min; }, set: function (v) { f().founded_min = v; }, onChange: changed }),
         boundInput({ type: 'number', placeholder: 'Hasta', attrs: { min: '1800', max: '2100' }, get: function () { return f().founded_max; }, set: function (v) { f().founded_max = v; }, onChange: changed })
@@ -1470,7 +1530,7 @@
         get: function () { return f().organization_include_unknown_founded_year; },
         set: function (v) { f().organization_include_unknown_founded_year = v; }, onChange: changed,
       }));
-    }, false, ['revenue_min', 'revenue_max', 'founded_min', 'founded_max', 'organization_include_unknown_founded_year']);
+    }, false, ['founded_min', 'founded_max', 'organization_include_unknown_founded_year']);
 
     // 10. Señales de contratación
     section('Señales de contratación', function (x) {
