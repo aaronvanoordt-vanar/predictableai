@@ -8,6 +8,20 @@
  */
 window.I18N_DICTS = window.I18N_DICTS || {};
 window.I18N_DICTS.en = Object.assign(window.I18N_DICTS.en || {}, {
+  // Listas — agregar a otra lista (2026-12-04)
+  "Agregar a otra lista": "Add to another list",
+  "Copia los contactos seleccionados a otra lista (o a una nueva)": "Copy the selected contacts to another list (or a new one)",
+  "Vas a agregar 1 contacto a otra lista.": "You're about to add 1 contact to another list.",
+  "Vas a agregar {0} contactos a otra lista.": "You're about to add {0} contacts to another list.",
+  "Se copian sus datos (email, teléfono, investigación y notas) sin volver a cobrar créditos. Siguen también en la lista actual y en la nueva empiezan como «No contactado». Los que ya estén en la lista destino se omiten.": "Their data (email, phone, research and notes) is copied without charging credits again. They stay in the current list too, and start as “Not contacted” in the new one. Contacts already in the target list are skipped.",
+  "No tienes otras listas: escribe el nombre de una nueva abajo.": "You have no other lists: type the name of a new one below.",
+  "Copiando…": "Copying…",
+  "1 contacto agregado a «{0}».": "1 contact added to “{0}”.",
+  "{0} contactos agregados a «{1}».": "{0} contacts added to “{1}”.",
+  "1 contacto agregado a «{0}» · 1 ya estaba en la lista.": "1 contact added to “{0}” · 1 was already in the list.",
+  "1 contacto agregado a «{0}» · {1} ya estaban en la lista.": "1 contact added to “{0}” · {1} were already in the list.",
+  "{0} contactos agregados a «{1}» · 1 ya estaba en la lista.": "{0} contacts added to “{1}” · 1 was already in the list.",
+  "{0} contactos agregados a «{1}» · {2} ya estaban en la lista.": "{0} contacts added to “{1}” · {2} were already in the list.",
   // CRM Pro (2026-12-04): Resumen, ficha, delegación, pronóstico, importar, dashboard
   "Yo": "Me",
   "Normal": "Normal",
