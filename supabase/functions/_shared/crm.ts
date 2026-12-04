@@ -148,3 +148,13 @@ export function lossInsights(lost: LostRow[], won = 0): LossInsight[] {
       };
     });
 }
+
+// ─── CRM Pro (2026-12-04, migración 20261204163000) ────────────────────────
+// Espejos de los CHECK de la migración y de js/crm.js (crm-metrics.test.ts).
+
+/** Categoría de pronóstico (como Salesforce). «omitted» no entra al pronóstico. */
+export const FORECAST_CATEGORIES = ["pipeline", "best_case", "commit", "omitted"] as const;
+export const DEAL_TYPES = ["new", "upsell", "renewal", "other"] as const;
+export const PRIORITIES = ["low", "medium", "high"] as const;
+/** Actividades que se registran a mano (crm_activities.kind). */
+export const ACTIVITY_KINDS = ["note", "call", "meeting", "email", "whatsapp", "linkedin", "visit", "other"] as const;

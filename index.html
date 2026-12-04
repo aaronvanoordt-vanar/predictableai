@@ -2275,6 +2275,9 @@ html[data-theme="dark"] { --sk-sheen: rgba(255,255,255,0.06); }
   <!-- FLUJO DEL REVENUE OS (js/dashboard-flow.js): los 7 pasos con su estado real y el siguiente paso -->
   <div id="dashboard-flow-shell"></div>
 
+  <!-- CRM en el dashboard (js/crm-home.js): pipeline, ganado vs cuota, próximos pasos y tareas de hoy -->
+  <div id="dashboard-crm-shell"></div>
+
   <!-- KPI ROW -->
   <div class="stat-grid">
     <div class="stat-card">
@@ -2509,7 +2512,7 @@ html[data-theme="dark"] { --sk-sheen: rgba(255,255,255,0.06); }
   <div class="topbar">
     <div>
       <div class="topbar-title">CRM</div>
-      <div class="topbar-sub">Tus oportunidades por etapa, tus cuentas con toda su actividad y tus tareas</div>
+      <div class="topbar-sub">Tu pipeline, tus cuentas y contactos, los próximos pasos de tu equipo y el pronóstico</div>
     </div>
   </div>
   <div id="crm-shell"></div>
@@ -3364,7 +3367,11 @@ html[data-theme="dark"] { --sk-sheen: rgba(255,255,255,0.06); }
 <script src="js/developers.js?v=20260923"></script>
 <script src="js/team-metrics.js?v=20261017"></script>
 <script src="js/team.js?v=20261018b"></script>
-<script src="js/crm.js?v=20261019"></script>
+<script src="js/crm-metrics.js?v=20261204"></script>
+<script src="js/crm-insights.js?v=20261204"></script>
+<script src="js/crm-import.js?v=20261204"></script>
+<script src="js/crm.js?v=20261204"></script>
+<script src="js/crm-home.js?v=20261204"></script>
 <script src="js/coach-lead-picker.js?v=20261117"></script>
 <script src="js/coach-research.js?v=20261125b"></script>
 <!-- Intelligence Hub: intel-hub-cadence-tabs.js es la única implementación (las generaciones viejas fueron eliminadas del repo) -->
