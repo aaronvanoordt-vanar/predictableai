@@ -10,6 +10,21 @@
  */
 window.I18N_DICTS = window.I18N_DICTS || {};
 window.I18N_DICTS['pt-BR'] = {
+  // Listas — agregar a otra lista (2026-12-04)
+  "Agregar a otra lista": "Adicionar a outra lista",
+  "Copia los contactos seleccionados a otra lista (o a una nueva)": "Copia os contatos selecionados para outra lista (ou uma nova)",
+  "Vas a agregar 1 contacto a otra lista.": "Você vai adicionar 1 contato a outra lista.",
+  "Vas a agregar {0} contactos a otra lista.": "Você vai adicionar {0} contatos a outra lista.",
+  "Listas existentes": "Listas existentes",
+  "Se copian sus datos (email, teléfono, investigación y notas) sin volver a cobrar créditos. Siguen también en la lista actual y en la nueva empiezan como «No contactado». Los que ya estén en la lista destino se omiten.": "Os dados (email, telefone, pesquisa e notas) são copiados sem cobrar créditos de novo. Eles continuam na lista atual e começam como “Não contatado” na nova. Os que já estiverem na lista de destino são ignorados.",
+  "No tienes otras listas: escribe el nombre de una nueva abajo.": "Você não tem outras listas: digite o nome de uma nova abaixo.",
+  "Copiando…": "Copiando…",
+  "1 contacto agregado a «{0}».": "1 contato adicionado a “{0}”.",
+  "{0} contactos agregados a «{1}».": "{0} contatos adicionados a “{1}”.",
+  "1 contacto agregado a «{0}» · 1 ya estaba en la lista.": "1 contato adicionado a “{0}” · 1 já estava na lista.",
+  "1 contacto agregado a «{0}» · {1} ya estaban en la lista.": "1 contato adicionado a “{0}” · {1} já estavam na lista.",
+  "{0} contactos agregados a «{1}» · 1 ya estaba en la lista.": "{0} contatos adicionados a “{1}” · 1 já estava na lista.",
+  "{0} contactos agregados a «{1}» · {2} ya estaban en la lista.": "{0} contatos adicionados a “{1}” · {2} já estavam na lista.",
   // Listas — menú de selección (2026-12-04)
   "Seleccionar contactos": "Selecionar contatos",
   "Seleccionar todos ({0})": "Selecionar todos ({0})",

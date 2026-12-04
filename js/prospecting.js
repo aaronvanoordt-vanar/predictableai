@@ -3950,6 +3950,7 @@
       '<span class="pros-selcount" data-sel-count' + (n ? '' : ' hidden') + '>' + esc(fmtNum(n) + (n === 1 ? ' seleccionado' : ' seleccionados')) + '</span>' +
       (all ? '' : '<button type="button" class="btn btn-ghost btn-sm" data-action="enrich-selected" data-credit-cost="enrich_phone" data-credit-muted' + (n ? '' : ' disabled') + '>Enriquecer</button>') +
       (all ? '' : '<button type="button" class="btn btn-ghost btn-sm" data-action="add-manual">' + SVG_USER_PLUS + ' Agregar manualmente</button>') +
+      '<button type="button" class="btn btn-ghost btn-sm" data-action="copy-to-list" title="Copia los contactos seleccionados a otra lista (o a una nueva)"' + (n ? '' : ' disabled') + '>Agregar a otra lista</button>' +
       (window.Dialer ? '<button type="button" class="btn btn-ghost btn-sm" data-action="power-dial"' + (st.members.length ? '' : ' disabled') + ' title="Llama uno por uno a los seleccionados (o a todos los que ves) y marca el resultado de cada uno">' + SVG_PHONE + ' Llamar ' + (n ? 'a los seleccionados' : 'a la lista') + '</button>' : '') +
       (aiCols() ? aiCols().addButtonHtml() : '') +
       '<button type="button" class="btn btn-ghost btn-sm" data-action="refresh-members">Actualizar</button>' +
@@ -4026,7 +4027,7 @@
     var host = state.listas.rightEl;
     if (!host) return;
     var n = state.listas.selected.size;
-    ['enrich-selected', 'delete-members'].forEach(function (a) {
+    ['enrich-selected', 'delete-members', 'copy-to-list'].forEach(function (a) {
       var btn = host.querySelector('[data-action="' + a + '"]');
       if (btn) btn.disabled = !n;
     });
@@ -4077,6 +4078,90 @@
         st.loadingMembers = false;
         renderListsRight();
       });
+  }
+
+  // Listas → «Agregar a otra lista»: copia los seleccionados a una lista
+  // existente o a una nueva. Los datos ya revelados viajan con el contacto
+  // (no se vuelve a cobrar); el estado del CRM empieza en «No contactado».
+  function openCopyToListModal() {
+    var st = state.listas;
+    var members = selectedListMembers();
+    if (!members.length) return toast('Selecciona al menos un contacto.', 'warn');
+    var currentId = isAllList() ? null : String(st.activeListId);
+    var mLbl = 'display:block;font-family:var(--font-mono);font-size:10px;font-weight:600;color:var(--text2);text-transform:uppercase;letter-spacing:.5px;margin-bottom:4px';
+    var listBox = h('div', { style: 'display:flex;flex-direction:column;gap:6px;max-height:220px;overflow-y:auto;margin:6px 0 12px' });
+    listBox.appendChild(h('div', { style: 'font-size:12px;color:var(--text3)', text: 'Cargando listas…' }));
+    var nameInput = h('input', { type: 'text', placeholder: 'Nombre de la nueva lista', style: 'width:100%' });
+    var prog = progressLine();
+    var bodyN = h('div', null,
+      h('p', { style: 'font-size:13px;color:var(--text2);margin:0 0 12px', text: members.length === 1 ? 'Vas a agregar 1 contacto a otra lista.' : 'Vas a agregar ' + fmtNum(members.length) + ' contactos a otra lista.' }),
+      h('div', { style: mLbl, text: 'Listas existentes' }),
+      listBox,
+      h('div', { style: mLbl, text: 'Nueva lista' }),
+      nameInput,
+      h('p', { style: 'font-size:12px;color:var(--text3);margin:10px 0 0;line-height:1.5', text: 'Se copian sus datos (email, teléfono, investigación y notas) sin volver a cobrar créditos. Siguen también en la lista actual y en la nueva empiezan como «No contactado». Los que ya estén en la lista destino se omiten.' }),
+      prog.el);
+    var api = openModal({
+      title: 'Agregar a otra lista',
+      bodyNode: bodyN,
+      actions: [
+        { label: 'Cancelar', className: 'logout-btn logout-btn-cancel' },
+        { label: 'Agregar', className: 'btn btn-primary', onClick: onConfirm },
+      ],
+    });
+    nameInput.addEventListener('input', function () {
+      if (nameInput.value.trim()) Array.prototype.forEach.call(listBox.querySelectorAll('input[type=radio]'), function (r) { r.checked = false; });
+    });
+    loadLists(true).then(function (lists) {
+      listBox.innerHTML = '';
+      var others = lists.filter(function (l) { return String(l.id) !== currentId; });
+      if (!others.length) {
+        listBox.appendChild(h('div', { style: 'font-size:12px;color:var(--text3)', text: 'No tienes otras listas: escribe el nombre de una nueva abajo.' }));
+        return;
+      }
+      others.forEach(function (l) {
+        var radio = h('input', { type: 'radio', name: 'pros-copy-list', value: String(l.id) });
+        radio.addEventListener('change', function () { nameInput.value = ''; });
+        listBox.appendChild(h('label', {
+          style: 'display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text);cursor:pointer;font-family:var(--font-body);font-weight:400;text-transform:none;letter-spacing:0',
+        }, radio, h('span', { text: (l.name || '—') + ' (' + fmtNum(l.member_count || 0) + ')' })));
+      });
+    }).catch(function (e) {
+      listBox.innerHTML = '';
+      listBox.appendChild(h('div', { style: 'font-size:12px;color:var(--red)', text: errMsg(e) }));
+    });
+
+    function onConfirm() {
+      var newName = nameInput.value.trim();
+      var checked = listBox.querySelector('input[name="pros-copy-list"]:checked');
+      if (!newName && !checked) return toast('Selecciona una lista existente o escribe el nombre de una nueva.', 'warn');
+      api.setBusy(true);
+      prog.set('Copiando…');
+      return Promise.resolve()
+        .then(function () {
+          if (newName) return Promise.resolve(pd().createList(newName));
+          return loadLists(false).then(function (lists) {
+            return lists.find(function (l) { return String(l.id) === checked.value; });
+          });
+        })
+        .then(function (list) {
+          if (!list) throw new Error('No se encontró la lista seleccionada.');
+          return pd().copyMembersToList({ list: list, members: members }).then(function (res) {
+            return { list: list, res: res || {} };
+          });
+        })
+        .then(function (r) {
+          prog.hide();
+          state.cache.lists = null;
+          refreshBadge();
+          var added = r.res.added || 0, skipped = r.res.alreadyInList || 0;
+          toast((added === 1 ? '1 contacto agregado' : fmtNum(added) + ' contactos agregados') + ' a «' + (r.list.name || 'la lista') + '»' +
+            (skipped ? ' · ' + (skipped === 1 ? '1 ya estaba en la lista' : fmtNum(skipped) + ' ya estaban en la lista') : '') + '.', 'success');
+          st.selected.clear();
+          api.close();
+          return loadLists(true).then(function () { renderListsLeft(); renderListsRight(); });
+        }, function (e) { prog.hide(); api.setBusy(false); throw e; });
+    }
   }
 
   function selectedListMembers() {
@@ -4258,6 +4343,7 @@
     if (action === 'create-campaign') return createCampaignFromList();
     if (action === 'add-manual') return openAddManualModal();
     if (action === 'enrich-selected') return openEnrichModal();
+    if (action === 'copy-to-list') return openCopyToListModal();
     if (action === 'refresh-members') {
       // Refetch lists too (member counts) — phones arrive asynchronously.
       return loadLists(true)

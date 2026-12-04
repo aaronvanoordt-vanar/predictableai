@@ -923,6 +923,75 @@
     return byId;
   }
 
+  // ── Copiar contactos a otra lista (Listas → «Agregar a otra lista») ──
+  // Copia los DATOS del contacto (sin volver a cobrar el enriquecimiento ni
+  // pasar por Apollo). No copia el estado del CRM, la cola de enriquecimiento,
+  // el mensaje IA ni las columnas que solo escribe el servidor: en la lista
+  // nueva el contacto empieza «No contactado». Deduplica contra la lista
+  // destino por persona de Apollo, email y LinkedIn.
+  const COPY_MEMBER_COLUMNS = [
+    'apollo_person_id', 'apollo_contact_id', 'first_name', 'last_name', 'name', 'title',
+    'company', 'company_domain', 'linkedin_url', 'email', 'email_status', 'phone', 'phone_status',
+    'city', 'state', 'country', 'snapshot', 'enriched_at', 'source', 'source_provider',
+    'email_verification', 'phone_type', 'research', 'research_notes', 'sources', 'registry',
+  ];
+
+  async function copyMembersToList({ list, members }) {
+    if (!list?.id) throw new Error('Selecciona una lista válida.');
+    if (!members?.length) throw new Error('Selecciona al menos un contacto.');
+    const userId = await getUserId();
+    let existing;
+    try {
+      existing = await fetchAllRows(() => sb()
+        .from('prospect_list_members')
+        .select('id, apollo_person_id, email, linkedin_url')
+        .eq('list_id', list.id)
+        .order('id', { ascending: true }));
+    } catch (e) {
+      throw new Error('No se pudo leer la lista destino: ' + (e && e.message ? e.message : e));
+    }
+    const norm = (v) => String(v || '').trim().toLowerCase().replace(/\/+$/, '');
+    const seenPerson = new Set(), seenEmail = new Set(), seenLi = new Set();
+    const mark = (r) => {
+      if (r.apollo_person_id) seenPerson.add(String(r.apollo_person_id));
+      if (r.email) seenEmail.add(norm(r.email));
+      if (r.linkedin_url) seenLi.add(norm(r.linkedin_url));
+    };
+    const isDup = (r) => (r.apollo_person_id && seenPerson.has(String(r.apollo_person_id))) ||
+      (r.email && seenEmail.has(norm(r.email))) ||
+      (r.linkedin_url && seenLi.has(norm(r.linkedin_url)));
+    (existing || []).forEach(mark);
+
+    const rows = [];
+    let alreadyInList = 0;
+    for (const m of members) {
+      if (String(m.list_id) === String(list.id) || isDup(m)) { alreadyInList++; continue; }
+      const row = { list_id: list.id, user_id: userId };
+      for (const k of COPY_MEMBER_COLUMNS) if (k in m) row[k] = m[k];
+      if (!row.source || typeof row.source !== 'object') row.source = { kind: 'manual' };
+      rows.push(row);
+      mark(m);
+    }
+    // Un upsert de varias filas manda la unión de sus columnas y pone NULL
+    // (no el default) en las que a una fila le faltan: se agrupan por columnas.
+    const groups = new Map();
+    for (const r of rows) {
+      const key = Object.keys(r).sort().join(',');
+      if (!groups.has(key)) groups.set(key, []);
+      groups.get(key).push(r);
+    }
+    let added = 0;
+    for (const group of groups.values()) {
+      for (let i = 0; i < group.length; i += 200) {
+        const { data, error } = await insertMembers(group.slice(i, i + 200), { select: 'id' });
+        if (error) throw new Error('No se pudieron copiar los contactos: ' + error.message);
+        added += (data || []).length;
+      }
+    }
+    alreadyInList += rows.length - added;
+    return { added, alreadyInList };
+  }
+
   // ── Agregar contacto manualmente ────────────────────────────
   // Inserta directo en Supabase (sin pasar por Apollo /contacts): estos
   // contactos no tienen apollo_person_id, así que nunca chocan con el
@@ -1978,6 +2047,7 @@
     bulkMatchByPersonId,
     createApolloContact,
     addManualMember,
+    copyMembersToList,
     matchByLinkedinUrl,
     enrichMembers,
     fetchEnrichProviders,
