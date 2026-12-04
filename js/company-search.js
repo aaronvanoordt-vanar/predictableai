@@ -50,15 +50,22 @@
       organization_locations: [], organization_not_locations: [],
       organization_num_employees_ranges: [],
       industry_tags: [], q_organization_keyword_tags: [], q_not_organization_keyword_tags: [],
-      naics_codes: [], sic_codes: [],
+      market_segments: [],
+      naics_codes: [], sic_codes: [], not_naics_codes: [], not_sic_codes: [],
       q_organization_domains_list: [],
       tech_any: [], tech_all: [], tech_not: [],
       revenue_min: '', revenue_max: '',
-      founded_min: '', founded_max: '',
+      founded_min: '', founded_max: '', organization_include_unknown_founded_year: false,
+      // Crecimiento y equipo: % de crecimiento en N meses y empleados por
+      // departamento ([{ key, min, max }], claves de Apollo en DEPT_OPTIONS).
+      growth_min: '', growth_max: '', growth_months: '',
+      dept_counts: [],
       funding_stages: [],
       funding_total_min: '', funding_total_max: '',
       funding_latest_min: '', funding_latest_max: '',
       funding_date_min: '', funding_date_max: '',
+      // Días hacia atrás en que Apollo detectó una ronda (latest_funding_detected_at_range).
+      funding_detected_days: '',
       q_organization_job_titles: [], organization_job_locations: [],
       jobs_min: '', jobs_max: '', job_posted_min: '', job_posted_max: '',
       // No es un filtro de Apollo: oculta en el navegador a tus clientes,
@@ -103,7 +110,10 @@
     Object.keys(d).forEach(function (k) {
       var v = src[k];
       if (v == null) return;
-      if (Array.isArray(d[k])) {
+      if (k === 'dept_counts') {
+        if (Array.isArray(v)) d[k] = v.filter(function (r) { return r && typeof r === 'object' && typeof r.key === 'string' && r.key; })
+          .map(function (r) { return { key: r.key, min: r.min == null ? '' : String(r.min), max: r.max == null ? '' : String(r.max) }; });
+      } else if (Array.isArray(d[k])) {
         if (Array.isArray(v)) d[k] = v.filter(function (x) { return typeof x === 'string' && x.trim(); }).map(function (x) { return x.trim(); });
       } else if (k === 'apollo_extra') {
         if (typeof v === 'object' && !Array.isArray(v)) d[k] = JSON.parse(JSON.stringify(v));
@@ -124,6 +134,9 @@
     Object.keys(f).forEach(function (k) {
       var v = f[k];
       if (k === 'hide_known') return;
+      // Solo acompañan a otro filtro: solos no filtran nada.
+      if (k === 'organization_include_unknown_founded_year' || k === 'growth_months') return;
+      if (k === 'dept_counts') { n += (v || []).filter(function (r) { return r && r.key && (r.min !== '' || r.max !== ''); }).length; return; }
       if (k === 'apollo_extra') n += Object.keys(v || {}).length;
       else if (Array.isArray(v) ? v.length : (v !== '' && v != null)) n++;
     });
@@ -158,15 +171,34 @@
     // que en Personas.
     var kw = f.industry_tags.concat(f.q_organization_keyword_tags).filter(function (v, i, a) { return a.indexOf(v) === i; });
     if (kw.length) b.q_organization_keyword_tags = kw;
+    if (f.market_segments.length) b.market_segments = f.market_segments.slice();
     if (f.naics_codes.length) b.organization_naics_codes = f.naics_codes.slice();
     if (f.sic_codes.length) b.organization_sic_codes = f.sic_codes.slice();
+    if (f.not_naics_codes.length) b.not_organization_naics_codes = f.not_naics_codes.slice();
+    if (f.not_sic_codes.length) b.not_organization_sic_codes = f.not_sic_codes.slice();
     if (f.tech_any.length) b.currently_using_any_of_technology_uids = f.tech_any.slice();
     if (f.tech_all.length) b.currently_using_all_of_technology_uids = f.tech_all.slice();
     if (f.tech_not.length) b.currently_not_using_any_of_technology_uids = f.tech_not.slice();
     var rev = range(f.revenue_min, f.revenue_max);
     if (rev) b.revenue_range = rev;
     var fy = range(f.founded_min, f.founded_max);
-    if (fy) b.organization_founded_year_range = fy;
+    if (fy) {
+      b.organization_founded_year_range = fy;
+      if (f.organization_include_unknown_founded_year) b.organization_include_unknown_founded_year = true;
+    }
+    var gr = range(f.growth_min, f.growth_max);
+    if (gr) {
+      b.organization_headcount_growth_range = gr;
+      // Apollo mide el crecimiento en una ventana: sin meses, 12.
+      b.organization_headcount_growth_past_n_months = num(f.growth_months) != null ? Math.max(1, Math.round(num(f.growth_months))) : 12;
+    }
+    var dep = {};
+    (f.dept_counts || []).forEach(function (r) {
+      if (!r || !r.key) return;
+      var dr = range(r.min, r.max);
+      if (dr) dep[r.key] = dr;
+    });
+    if (Object.keys(dep).length) b.organization_department_or_subdepartment_counts = dep;
     if (f.funding_stages.length) b.organization_latest_funding_stage_cd = f.funding_stages.slice();
     var tf = range(f.funding_total_min, f.funding_total_max);
     if (tf) b.total_funding_range = tf;
@@ -174,6 +206,8 @@
     if (lf) b.latest_funding_amount_range = lf;
     var fd = dates(f.funding_date_min, f.funding_date_max);
     if (fd) b.latest_funding_date_range = fd;
+    var det = num(f.funding_detected_days);
+    if (det != null && det > 0) b.latest_funding_detected_at_range = { min: Math.round(det) + '_days_ago', max: 'today' };
     var jobs = range(f.jobs_min, f.jobs_max);
     if (jobs) b.organization_num_jobs_range = jobs;
     var posted = dates(f.job_posted_min, f.job_posted_max);
@@ -872,6 +906,55 @@
       }
       return h('div', { class: 'cs-minmax' }, inp(a), h('span', { text: '–' }), inp(b));
     }
+    function check(key, label) {
+      var cb = h('input', { type: 'checkbox' });
+      cb.checked = !!F[key];
+      cb.addEventListener('change', function () { F[key] = cb.checked; persist(); });
+      return h('label', { class: 'cs-check' }, cb, h('span', { text: label }));
+    }
+    // Empleados por departamento: filas «departamento · mín · máx».
+    function deptRows() {
+      var opts = P().deptOptions ? P().deptOptions() : [];
+      var wrap = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
+      var rows = h('div', { style: 'display:flex;flex-direction:column;gap:8px' });
+      function paint() {
+        rows.innerHTML = '';
+        F.dept_counts.forEach(function (row, idx) {
+          var sel = h('select', { 'aria-label': 'Departamento' });
+          opts.forEach(function (o) {
+            var opt = h('option', { value: o.value, text: o.label });
+            if (o.value === row.key) opt.selected = true;
+            sel.appendChild(opt);
+          });
+          sel.addEventListener('change', function () { row.key = sel.value; persist(); });
+          var lo = h('input', { type: 'number', placeholder: 'Mín.', min: '0', 'aria-label': 'Mínimo de empleados' });
+          lo.value = row.min || '';
+          lo.addEventListener('input', function () { row.min = lo.value; persist(); });
+          var hi = h('input', { type: 'number', placeholder: 'Máx.', min: '0', 'aria-label': 'Máximo de empleados' });
+          hi.value = row.max || '';
+          hi.addEventListener('input', function () { row.max = hi.value; persist(); });
+          var rm = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'aria-label': 'Quitar departamento', text: '×' });
+          rm.addEventListener('click', function () { F.dept_counts.splice(idx, 1); paint(); persist(); });
+          rows.appendChild(h('div', { class: 'cs-minmax' }, sel, lo, hi, rm));
+        });
+      }
+      paint();
+      var add = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', style: 'align-self:flex-start', text: '+ Agregar departamento' });
+      add.addEventListener('click', function () { F.dept_counts.push({ key: (opts[0] && opts[0].value) || 'c_suite', min: '', max: '' }); paint(); persist(); });
+      wrap.appendChild(rows);
+      wrap.appendChild(add);
+      return wrap;
+    }
+    function detectedSelect() {
+      var sel = h('select', { 'aria-label': 'Inversión detectada por Apollo' });
+      [['', 'Cualquier fecha'], ['7', 'Últimos 7 días'], ['30', 'Últimos 30 días'], ['90', 'Últimos 90 días'], ['180', 'Últimos 6 meses'], ['365', 'Último año']].forEach(function (o) {
+        var opt = h('option', { value: o[0], text: o[1] });
+        if (String(F.funding_detected_days || '') === o[0]) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.addEventListener('change', function () { F.funding_detected_days = sel.value; persist(); });
+      return sel;
+    }
     var industries = h('div', { class: 'cs-ind' }, chips('industry_tags', enumsAll.industries || []));
     var hide = h('input', { type: 'checkbox' });
     hide.checked = !!F.hide_known;
@@ -888,28 +971,38 @@
         field('Ubicación de la empresa', tags('organization_locations', 'País, región o ciudad · Enter'), 'En inglés, como en Apollo: Peru, Mexico, Bogota…'),
         field('Excluir ubicaciones', tags('organization_not_locations', 'País, región o ciudad · Enter')),
       ]),
-      section('size', 'Tamaño', ['organization_num_employees_ranges', 'revenue_min', 'revenue_max', 'founded_min', 'founded_max'], true, [
+      section('size', 'Tamaño', ['organization_num_employees_ranges', 'revenue_min', 'revenue_max', 'founded_min', 'founded_max', 'organization_include_unknown_founded_year'], true, [
         field('Número de empleados', emp),
         field('Facturación anual', revenue()),
         field('Año de fundación', minMax('founded_min', 'founded_max')),
+        check('organization_include_unknown_founded_year', 'Incluir empresas sin año de fundación conocido'),
       ]),
-      section('industry', 'Industria y palabras clave', ['industry_tags', 'q_organization_keyword_tags', 'q_not_organization_keyword_tags', 'naics_codes', 'sic_codes'], true, [
+      section('growth', 'Crecimiento y equipo', ['growth_min', 'growth_max', 'growth_months', 'dept_counts'], false, [
+        field('Crecimiento de empleados (%)', minMax('growth_min', 'growth_max'), 'Por ejemplo, de 10 a 100 = empresas que crecieron entre 10 % y 100 %.'),
+        field('En los últimos N meses', text('growth_months', 'Ej. 6 (si lo dejas vacío, 12)', 'number')),
+        field('Empleados por departamento', deptRows(), 'Ej. Ventas con 10 a 50 personas.'),
+      ]),
+      section('industry', 'Industria y palabras clave', ['industry_tags', 'q_organization_keyword_tags', 'q_not_organization_keyword_tags', 'market_segments', 'naics_codes', 'sic_codes', 'not_naics_codes', 'not_sic_codes'], true, [
         field('Industrias', industries),
         field('Palabras clave', tags('q_organization_keyword_tags', 'colegio, school, k-12 · Enter'), 'Busca en las etiquetas de la empresa en Apollo.'),
         field('Excluir palabras clave o industrias', tags('q_not_organization_keyword_tags', 'consultora, agencia · Enter')),
+        field('Segmento de mercado', tags('market_segments', 'B2B, Enterprise · Enter'), 'Se compara con las etiquetas y el nombre de la empresa.'),
         field('Códigos NAICS', tags('naics_codes', 'Ej. 611110 · Enter')),
+        field('Excluir códigos NAICS', tags('not_naics_codes', 'Ej. 522110 · Enter')),
         field('Códigos SIC', tags('sic_codes', 'Ej. 8211 · Enter')),
+        field('Excluir códigos SIC', tags('not_sic_codes', 'Ej. 6021 · Enter')),
       ]),
       section('tech', 'Tecnologías', ['tech_any', 'tech_all', 'tech_not'], false, [
         field('Usa alguna de', tags('tech_any', 'salesforce, hubspot · Enter', slug)),
         field('Usa todas', tags('tech_all', 'shopify · Enter', slug)),
         field('No usa', tags('tech_not', 'sap · Enter', slug), 'Con el nombre que usa Apollo (en minúsculas, con guion bajo en vez de espacios).'),
       ]),
-      section('funding', 'Inversión', ['funding_stages', 'funding_total_min', 'funding_total_max', 'funding_latest_min', 'funding_latest_max', 'funding_date_min', 'funding_date_max'], false, [
+      section('funding', 'Inversión', ['funding_stages', 'funding_total_min', 'funding_total_max', 'funding_latest_min', 'funding_latest_max', 'funding_date_min', 'funding_date_max', 'funding_detected_days'], false, [
         field('Etapa de la última ronda', chips('funding_stages', enumsAll.funding_stages || [])),
         field('Inversión total (USD)', minMax('funding_total_min', 'funding_total_max')),
         field('Monto de la última ronda (USD)', minMax('funding_latest_min', 'funding_latest_max')),
         field('Fecha de la última ronda', dateRange('funding_date_min', 'funding_date_max')),
+        field('Apollo detectó una ronda en', detectedSelect(), 'Sirve para encontrar empresas que acaban de levantar capital.'),
       ]),
       section('jobs', 'Vacantes', ['q_organization_job_titles', 'organization_job_locations', 'jobs_min', 'jobs_max', 'job_posted_min', 'job_posted_max'], false, [
         field('Vacantes abiertas con el cargo', tags('q_organization_job_titles', 'Ej. vendedor · Enter')),
@@ -1152,7 +1245,7 @@
     mount: mount, openImport: openImport, applyFilters: applyFilters, reloadSaved: reloadSaved,
     // Puras, para el test (supabase/functions/_shared/company-search-reco.test.ts).
     recommendedFilters: recommendedFilters, broadenOnce: broadenOnce, knownMatcher: knownMatcher,
-    apolloBody: apolloBody,
+    apolloBody: apolloBody, normalizeFilters: normalize,
     crossFilters: crossFilters,
   };
 })(window);

@@ -108,3 +108,32 @@ Deno.test("oculta clientes, competidores, excluidas y la propia empresa", async 
   assert(!known({ name: "Colegio Nuevo", primary_domain: "nuevo.edu.pe" }));
   assertEquals(C.knownMatcher({}), null);
 });
+
+Deno.test("filtros de la API de Apollo agregados a Empresas (2026-12-04)", async () => {
+  const C = await load();
+  const f = C.normalizeFilters({
+    organization_locations: ["Chile"],
+    market_segments: ["B2B"],
+    not_naics_codes: ["5221"], not_sic_codes: ["6021"],
+    founded_min: "2010", organization_include_unknown_founded_year: true,
+    growth_min: "10", growth_max: "100", growth_months: "",
+    dept_counts: [{ key: "master_sales", min: "10", max: "50" }, { key: "c_suite", min: "", max: "" }, "basura"],
+    funding_detected_days: "30",
+  });
+  assertEquals(f.dept_counts.length, 2);
+  const b = C.apolloBody(f, 1);
+  assertEquals(b.market_segments, ["B2B"]);
+  assertEquals(b.not_organization_naics_codes, ["5221"]);
+  assertEquals(b.not_organization_sic_codes, ["6021"]);
+  assertEquals(b.organization_founded_year_range, { min: 2010 });
+  assertEquals(b.organization_include_unknown_founded_year, true);
+  assertEquals(b.organization_headcount_growth_range, { min: 10, max: 100 });
+  assertEquals(b.organization_headcount_growth_past_n_months, 12);
+  assertEquals(b.organization_department_or_subdepartment_counts, { master_sales: { min: 10, max: 50 } });
+  assertEquals(b.latest_funding_detected_at_range, { min: "30_days_ago", max: "today" });
+
+  // Sin rango, la casilla y los meses no viajan solos.
+  const solo = C.apolloBody(C.normalizeFilters({ organization_include_unknown_founded_year: true, growth_months: "6" }), 1);
+  assertEquals("organization_include_unknown_founded_year" in solo, false);
+  assertEquals("organization_headcount_growth_past_n_months" in solo, false);
+});

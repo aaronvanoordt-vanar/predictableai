@@ -10,6 +10,23 @@
  */
 window.I18N_DICTS = window.I18N_DICTS || {};
 window.I18N_DICTS['pt-BR'] = {
+  // Empresas — filtros de la API de Apollo (2026-12-04)
+  "Crecimiento y equipo": "Crescimento e equipe",
+  "Crecimiento de empleados (%)": "Crescimento de funcionários (%)",
+  "Ej. 6 (si lo dejas vacío, 12)": "Ex.: 6 (se ficar vazio, 12)",
+  "Ej. Ventas con 10 a 50 personas.": "Ex.: Vendas com 10 a 50 pessoas.",
+  "Por ejemplo, de 10 a 100 = empresas que crecieron entre 10 % y 100 %.": "Por exemplo, de 10 a 100 = empresas que cresceram entre 10% e 100%.",
+  "Mínimo de empleados": "Mínimo de funcionários",
+  "Máximo de empleados": "Máximo de funcionários",
+  "Incluir empresas sin año de fundación conocido": "Incluir empresas sem ano de fundação conhecido",
+  "Se compara con las etiquetas y el nombre de la empresa.": "Comparado com as tags e o nome da empresa.",
+  "Ej. 522110 · Enter": "Ex.: 522110 · Enter",
+  "Ej. 6021 · Enter": "Ex.: 6021 · Enter",
+  "Apollo detectó una ronda en": "Apollo detectou uma rodada em",
+  "Inversión detectada por Apollo": "Investimento detectado pela Apollo",
+  "Sirve para encontrar empresas que acaban de levantar capital.": "Serve para encontrar empresas que acabaram de captar investimento.",
+  "Cualquier fecha": "Qualquer data",
+  "Último año": "Último ano",
   "Facturación mínima (USD)": "Faturamento mínimo (USD)",
   "Facturación máxima (USD)": "Faturamento máximo (USD)",
   // Prospección — Facturación anual (2026-12-04)
