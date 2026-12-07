@@ -339,6 +339,39 @@ export function normalizeDetector(raw: unknown): NormalizedDetector | null {
   };
 }
 
+/**
+ * La respuesta del modelo a «convierte esta descripción en UN detector del
+ * kind X». El prompt lleva PLAN_JSON_SPEC, así que el modelo a menudo responde
+ * con la forma del plan ({ hypothesis, detectors: [...] }) o deja los campos
+ * de la config sueltos arriba; antes eso daba null y el usuario veía «No se
+ * pudo convertir la descripción…» (2026-12-07, botón «Vigilar en el Radar» del
+ * Hub). Se acepta cualquiera de esas formas y el kind lo decide el usuario.
+ * Para news/tenders, si el modelo no dejó consultas, se buscan las palabras
+ * de la propia descripción: nunca se inventa otra señal.
+ */
+export function detectorFromReply(raw: unknown, kind: DetectorKind, description: string): NormalizedDetector | null {
+  // deno-lint-ignore no-explicit-any
+  let d: any = raw && typeof raw === "object" ? raw : {};
+  if (Array.isArray(d)) d = d[0] || {};
+  if (Array.isArray(d.detectors) && d.detectors.length) {
+    // deno-lint-ignore no-explicit-any
+    d = d.detectors.find((x: any) => x && x.kind === kind) || d.detectors[0] || {};
+  } else if (d.detector && typeof d.detector === "object") {
+    d = d.detector;
+  }
+  if (!d || typeof d !== "object") d = {};
+  const config = d.config && typeof d.config === "object" && !Array.isArray(d.config) ? { ...d.config } : { ...d };
+  const candidate = { ...d, kind, config };
+  const det = normalizeDetector(candidate);
+  if (det) return det;
+  if (kind !== "news" && kind !== "tenders") return null;
+  const text = String(description || "").replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  const sentences = text.split(/(?<=[.;:])\s+/).map((s) => s.replace(/[.;:]+$/, "").trim()).filter((s) => s.length >= 8);
+  const queries = [...new Set([...(sentences.length ? sentences : [text]).map((s) => s.slice(0, 200))])].slice(0, 4);
+  return normalizeDetector({ ...candidate, config: { ...config, queries } });
+}
+
 export interface NormalizedPlan {
   hypothesis: string;
   countries_override: string[];

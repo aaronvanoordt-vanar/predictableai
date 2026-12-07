@@ -3,7 +3,7 @@ import { assert, assertEquals } from "jsr:@std/assert@1";
 import { canonicalCountry, canonicalCountries, countryFit } from "./radar-geo.ts";
 import { adjustWeight, inEmployeeRanges, industryMatches, parseEmployeeCount, scoreSignal } from "./radar-score.ts";
 import { detectTech, evaluateProbeRules, probeHeadline } from "./site-probe.ts";
-import { DEFAULT_MAX_COMPANIES, coverSignals, maxCompaniesOf, normalizeDetector, normalizePlan, reachForDealSize, signalFingerprint } from "./radar-plan.ts";
+import { DEFAULT_MAX_COMPANIES, coverSignals, detectorFromReply, maxCompaniesOf, normalizeDetector, normalizePlan, reachForDealSize, signalFingerprint } from "./radar-plan.ts";
 import { parseSignalDate, withinWindow } from "./radar-recency.ts";
 import { filterByWindow, shapeResearchCompanies } from "./radar-research.ts";
 import { cheapHash } from "./radar-context.ts";
@@ -246,4 +246,25 @@ Deno.test("coverSignals: sin señales no agrega nada", () => {
   const d = normalizeDetector({ kind: "news", name: "X", config: { queries: ["x"] } })!;
   assertEquals(d.signal_index, undefined);
   assertEquals(coverSignals([d], [], ["Mexico"]).detectors.length, 1);
+});
+
+// «Vigilar en el Radar» del Hub (2026-12-07): el modelo respondía con la forma
+// del plan y el usuario veía «No se pudo convertir la descripción…».
+Deno.test("detectorFromReply: acepta la forma de plan, la config suelta y cae a la descripción", () => {
+  const desc = "Claro consolida liderazgo en portabilidad y fibra. Contacta PYME que abran sedes en zonas de nuevo despliegue";
+  const wrapped = detectorFromReply({ hypothesis: "x", detectors: [{ kind: "news", name: "Fibra", config: { queries: ["fibra Claro PYME"] } }] }, "news", desc);
+  assertEquals(wrapped?.config.queries, ["fibra Claro PYME"]);
+  const loose = detectorFromReply({ name: "Fibra", queries: ["portabilidad PYME Perú"], window_days: 90 }, "news", desc);
+  assertEquals(loose?.config.queries, ["portabilidad PYME Perú"]);
+  assertEquals(loose?.config.window_days, 90);
+  const empty = detectorFromReply({ name: "Fibra", config: {} }, "news", desc);
+  assertEquals(empty?.kind, "news");
+  assertEquals(empty?.name, "Fibra");
+  assertEquals((empty?.config.queries as string[]).length, 2);
+  assert((empty?.config.queries as string[])[0].startsWith("Claro consolida"));
+  // El kind lo decide el usuario, no el modelo.
+  assertEquals(detectorFromReply({ kind: "hiring", config: { queries: ["a"] } }, "news", desc)?.kind, "news");
+  // Otros kinds sin config válida siguen sin inventarse.
+  assertEquals(detectorFromReply({}, "hiring", desc), null);
+  assertEquals(detectorFromReply({}, "news", ""), null);
 });
