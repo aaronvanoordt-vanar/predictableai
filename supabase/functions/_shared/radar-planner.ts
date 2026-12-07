@@ -14,7 +14,7 @@
 import { callLLM, parseLlmJson, type Engine } from "./llm.ts";
 import { canonicalCountries } from "./radar-geo.ts";
 import {
-  DETECTOR_KINDS, KIND_META, PLAN_JSON_SPEC, coverSignals, isPlannerKind, normalizeDetector, normalizePlan,
+  DETECTOR_KINDS, KIND_META, PLAN_JSON_SPEC, coverSignals, detectorFromReply, isPlannerKind, normalizePlan,
   type AnalysisSignal, type DetectorKind, type NormalizedDetector, type NormalizedPlan, type Requirement,
 } from "./radar-plan.ts";
 import type { SellerContext } from "./radar-context.ts";
@@ -135,7 +135,7 @@ export async function generatePlan(opts: {
   return { plan, countries, filledSignals: covered.filled };
 }
 
-const DETECTOR_SYSTEM = `You translate a seller's plain-language description of a buying signal into ONE detector config for a B2B signal engine. Respond with ONLY valid JSON: { "kind": "<kind>", "name": "...", "rationale": "...", "weight": 0-100, "cadence_hours": n, "decision_maker_titles": [...], "config": { ... } } following CONFIG BY KIND exactly for the requested kind. name and rationale in neutral Latin-American Spanish; titles in English. If the description cannot be expressed with that kind, still return the closest valid config for it.
+const DETECTOR_SYSTEM = `You translate a seller's plain-language description of a buying signal into ONE detector config for a B2B signal engine. Respond with ONLY valid JSON for a SINGLE detector (NOT the plan wrapper with "hypothesis" and "detectors" shown below; that spec is only the reference for the fields): { "kind": "<kind>", "name": "...", "rationale": "...", "weight": 0-100, "cadence_hours": n, "decision_maker_titles": [...], "config": { ... } } following CONFIG BY KIND exactly for the requested kind. name and rationale in neutral Latin-American Spanish; titles in English. If the description cannot be expressed with that kind, still return the closest valid config for it.
 
 ${PLAN_JSON_SPEC}`;
 
@@ -150,10 +150,9 @@ export async function detectorFromText(opts: {
     engine: opts.engine, system: DETECTOR_SYSTEM, user, maxTokens: 2500,
     timeoutMs: 90_000, retries: 1, logPrefix: opts.logPrefix || "[radar-plan]",
   });
-  // deno-lint-ignore no-explicit-any
-  const raw: any = parseLlmJson(res.text);
-  if (raw && typeof raw === "object") raw.kind = opts.kind; // el kind lo eligió el usuario
-  const d = normalizeDetector(raw);
+  // El kind lo eligió el usuario; detectorFromReply acepta la forma de plan
+  // ({ detectors: [...] }) que el modelo devuelve a menudo por PLAN_JSON_SPEC.
+  const d = detectorFromReply(parseLlmJson(res.text), opts.kind, opts.description);
   if (!d) throw new Error("No se pudo convertir la descripción en un detector válido de ese tipo.");
   return fillDetectorPlaceholders(d, opts.ctx.targets.countries, opts.ctx.targets.industries);
 }
