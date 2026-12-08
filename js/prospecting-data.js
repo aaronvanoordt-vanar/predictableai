@@ -992,6 +992,117 @@
     return { added, alreadyInList };
   }
 
+  // ── Mover contactos a otra lista (Listas → «Mover a otra lista») ─────
+  // A diferencia de copiar, la MISMA fila cambia de lista (list_id): conserva
+  // su id, estado del CRM, investigación, notas y enrolamientos de campaña, y
+  // deja de estar en la lista de origen. Si la persona ya estaba en la lista
+  // destino (misma persona de Apollo, email o LinkedIn), la fila de origen se
+  // elimina para no duplicarla — salvo que esté enrolada en una campaña: borrarla
+  // cortaría esa cadencia (campaign_enrollments se borra en cascada), así que
+  // esa se deja donde está y se informa.
+  async function moveMembersToList({ list, members }) {
+    if (!list?.id) throw new Error('Selecciona una lista válida.');
+    if (!members?.length) throw new Error('Selecciona al menos un contacto.');
+    let existing;
+    try {
+      existing = await fetchAllRows(() => sb()
+        .from('prospect_list_members')
+        .select('id, apollo_person_id, email, linkedin_url')
+        .eq('list_id', list.id)
+        .order('id', { ascending: true }));
+    } catch (e) {
+      throw new Error('No se pudo leer la lista destino: ' + (e && e.message ? e.message : e));
+    }
+    const norm = (v) => String(v || '').trim().toLowerCase().replace(/\/+$/, '');
+    const seenPerson = new Set(), seenEmail = new Set(), seenLi = new Set();
+    const mark = (r) => {
+      if (r.apollo_person_id) seenPerson.add(String(r.apollo_person_id));
+      if (r.email) seenEmail.add(norm(r.email));
+      if (r.linkedin_url) seenLi.add(norm(r.linkedin_url));
+    };
+    const isDup = (r) => (r.apollo_person_id && seenPerson.has(String(r.apollo_person_id))) ||
+      (r.email && seenEmail.has(norm(r.email))) ||
+      (r.linkedin_url && seenLi.has(norm(r.linkedin_url)));
+    (existing || []).forEach(mark);
+
+    const toMove = [], dupes = [];
+    let alreadyInList = 0;
+    for (const m of members) {
+      if (String(m.list_id) === String(list.id)) { alreadyInList++; continue; }
+      if (isDup(m)) { dupes.push(String(m.id)); continue; }
+      toMove.push(String(m.id));
+      mark(m);
+    }
+
+    let moved = 0;
+    for (let i = 0; i < toMove.length; i += 200) {
+      const { data, error } = await sb().from('prospect_list_members')
+        .update({ list_id: list.id })
+        .in('id', toMove.slice(i, i + 200))
+        .select('id');
+      if (error) throw new Error('No se pudieron mover los contactos: ' + error.message);
+      moved += (data || []).length;
+    }
+
+    // Duplicados: se quitan del origen salvo que estén en una campaña.
+    let merged = 0, keptEnrolled = 0;
+    if (dupes.length) {
+      const enrolled = new Set();
+      for (let i = 0; i < dupes.length; i += 200) {
+        const { data, error } = await sb().from('campaign_enrollments')
+          .select('member_id').in('member_id', dupes.slice(i, i + 200));
+        if (error) throw new Error('No se pudo revisar si están en campañas: ' + error.message);
+        (data || []).forEach((r) => enrolled.add(String(r.member_id)));
+      }
+      const del = dupes.filter((id) => !enrolled.has(id));
+      keptEnrolled = dupes.length - del.length;
+      for (let i = 0; i < del.length; i += 200) {
+        await deleteMembers(del.slice(i, i + 200));
+      }
+      merged = del.length;
+    }
+    return { moved, merged, keptEnrolled, alreadyInList };
+  }
+
+  // ── ¿Quién ya está en otra lista? (Listas → «Excluir los que están en otra lista»)
+  // Índice ligero de TODOS los contactos del usuario (sin datos pesados) para
+  // saber, por persona de Apollo, email o LinkedIn, en qué listas aparece.
+  async function fetchMembershipIndex() {
+    let rows;
+    try {
+      rows = await fetchAllRows(() => sb()
+        .from('prospect_list_members')
+        .select('id, list_id, apollo_person_id, email, linkedin_url')
+        .order('id', { ascending: true }));
+    } catch (e) {
+      throw new Error('No se pudo revisar en qué listas están tus contactos: ' + (e && e.message ? e.message : e));
+    }
+    const norm = (v) => String(v || '').trim().toLowerCase().replace(/\/+$/, '');
+    const byKey = new Map();
+    const add = (k, listId) => {
+      if (!byKey.has(k)) byKey.set(k, new Set());
+      byKey.get(k).add(String(listId));
+    };
+    for (const r of rows) {
+      if (r.apollo_person_id) add('p:' + r.apollo_person_id, r.list_id);
+      if (r.email) add('e:' + norm(r.email), r.list_id);
+      if (r.linkedin_url) add('l:' + norm(r.linkedin_url), r.list_id);
+    }
+    // Listas (distintas de la suya) en las que también está este contacto.
+    return function otherListsOf(m) {
+      const out = new Set();
+      const keys = [];
+      if (m.apollo_person_id) keys.push('p:' + m.apollo_person_id);
+      if (m.email) keys.push('e:' + norm(m.email));
+      if (m.linkedin_url) keys.push('l:' + norm(m.linkedin_url));
+      for (const k of keys) {
+        const s = byKey.get(k);
+        if (s) s.forEach((id) => { if (id !== String(m.list_id)) out.add(id); });
+      }
+      return out;
+    };
+  }
+
   // ── Agregar contacto manualmente ────────────────────────────
   // Inserta directo en Supabase (sin pasar por Apollo /contacts): estos
   // contactos no tienen apollo_person_id, así que nunca chocan con el
@@ -2048,6 +2159,8 @@
     createApolloContact,
     addManualMember,
     copyMembersToList,
+    moveMembersToList,
+    fetchMembershipIndex,
     matchByLinkedinUrl,
     enrichMembers,
     fetchEnrichProviders,
