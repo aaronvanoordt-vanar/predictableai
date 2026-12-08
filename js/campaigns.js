@@ -1279,11 +1279,31 @@
   }
 
   // ── Bandeja (inbox_messages) ─────────────────────────────────────────────
+  // LinkedIn (cuenta propia, Unipile): la Bandeja muestra solo lo que pasa por
+  // Predictable (2026-12-08, pedido del dueño). Desde ese día unipile-webhook
+  // ya no guarda lo que el usuario escribe a mano en LinkedIn ni sus chats
+  // personales; esto oculta lo que quedó guardado antes: los mensajes propios
+  // que trajo el aviso de Unipile y los entrantes de un chat sin campaña ni
+  // mensaje enviado por Predictable.
+  function onlyPredictableLinkedin(rows) {
+    var isHook = function (m) { return m.provider === 'unipile' && m.payload && m.payload.source === 'unipile_webhook'; };
+    var ours = {};
+    rows.forEach(function (m) {
+      if (m.provider !== 'unipile' || !m.provider_conversation_id) return;
+      if (m.enrollment_id || (m.direction === 'out' && !isHook(m)) || (m.payload && m.payload.predictable)) ours[m.provider_conversation_id] = true;
+    });
+    return rows.filter(function (m) {
+      if (!isHook(m)) return true;
+      if (m.direction === 'out') return false;
+      return !!(m.enrollment_id || m.payload.predictable || ours[m.provider_conversation_id]);
+    });
+  }
+
   async function loadInbox() {
     try {
       var res = await sb().from('inbox_messages').select('*').order('sent_at', { ascending: false }).limit(2000);
       if (res.error) throw new Error(res.error.message);
-      var rows = res.data || [];
+      var rows = onlyPredictableLinkedin(res.data || []);
       state.inbox = state.pendingOut.concat(rows);
       state.inboxHasReadAt = rows.length ? Object.prototype.hasOwnProperty.call(rows[0], 'read_at') : false;
       state.inboxError = null;
