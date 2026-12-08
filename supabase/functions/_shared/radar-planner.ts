@@ -107,6 +107,7 @@ export async function generatePlan(opts: {
     user,
     maxTokens: 7000,
     webSearch: 2,
+    usageLabel: "plan",
     claudeWebSearchTool: "web_search_20260209",
     timeoutMs: 120_000,
     retries: 1,
@@ -147,7 +148,7 @@ export async function detectorFromText(opts: {
     `\n\n=== SELLER'S DESCRIPTION OF THE SIGNAL ===\n${opts.description}` +
     `\n\nTarget countries: ${opts.ctx.targets.countries.join(", ") || "(from context)"}. Return the JSON now.`;
   const res = await callLLM({
-    engine: opts.engine, system: DETECTOR_SYSTEM, user, maxTokens: 2500,
+    engine: opts.engine, system: DETECTOR_SYSTEM, user, maxTokens: 2500, usageLabel: "add_detector",
     timeoutMs: 90_000, retries: 1, logPrefix: opts.logPrefix || "[radar-plan]",
   });
   // El kind lo eligió el usuario; detectorFromReply acepta la forma de plan
@@ -173,7 +174,7 @@ export async function detectorsFromHub(opts: {
     availabilityBlock(opts.availability, opts.ctx.text) +
     `\n\nTarget countries: ${opts.ctx.targets.countries.join(", ") || "(from context)"}. Return the JSON now.`;
   const res = await callLLM({
-    engine: opts.engine, system: HUB_SYSTEM, user, maxTokens: 3500,
+    engine: opts.engine, system: HUB_SYSTEM, user, maxTokens: 3500, usageLabel: "hub_replan",
     timeoutMs: 90_000, retries: 1, logPrefix: opts.logPrefix || "[radar-monitor]",
   });
   const plan = normalizePlan(parseLlmJson(res.text));

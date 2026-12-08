@@ -39,10 +39,11 @@
     radar_run_demo:         { credits: 5,  label: 'por demo (5 empresas)', variable: false },
     // Regenerar el plan de señales (el primero es gratis).
     radar_plan:             { credits: 6,  label: 'por plan',            variable: false },
-    // Cada detector activo se cobra por período de 30 días según su tipo:
-    // personas 10 · datos de Apollo 30 (+10 por cada 100 empresas sobre 300)
-    // · búsqueda web 40 · Google Maps 60 (radarDetectorMonthCost).
-    radar_detector_month:   { credits: 30, label: 'por detector cada 30 días (10–60 según el tipo; el primero, gratis en la prueba)', variable: true },
+    // El Radar corre solo cuando pulsas «Buscar empresas nuevas» (2026-12-08):
+    // cada búsqueda cobra por detector encendido según su tipo: personas 1 ·
+    // datos de Apollo 3 (+1 por cada 100 empresas sobre 300) · búsqueda web 5
+    // · Google Maps 10 (radarScanCost). La primera búsqueda de la prueba, gratis.
+    radar_scan:             { credits: 5,  label: 'por detector en cada búsqueda (1–10 según el tipo)', variable: true },
     radar_detector_custom:  { credits: 3,  label: 'por detector propio', variable: false },
 
     // ── Mensajes IA ───────────────────────────────────────────────────

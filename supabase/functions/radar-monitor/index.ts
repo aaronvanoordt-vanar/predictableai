@@ -1,12 +1,18 @@
 /**
- * radar-monitor — Supabase Edge Function (el motor siempre encendido)
+ * radar-monitor — Supabase Edge Function (el motor del Radar, A PEDIDO)
  *
  * Corre los detectores del plan de señales de cada usuario y deja caer
- * empresas con puntaje en radar_signals. Dos formas de llamarlo:
+ * empresas con puntaje en radar_signals. Desde el 2026-12-08 (decisión del
+ * dueño: el Radar corría solo y cada vuelta gastaba búsquedas web con IA sin
+ * que nadie lo pidiera) un detector SOLO corre cuando el usuario pulsa
+ * «Buscar empresas nuevas» (radar-plan run_now cobra la vuelta y pone
+ * next_run_at = ahora). Al terminar su vuelta next_run_at vuelve a NULL; un
+ * error tampoco se reintenta solo. Dos formas de llamarlo:
  *
  *   · pg_cron, cada 2 minutos, con la SERVICE ROLE como Bearer:
  *       POST { mode: "cron" }
- *     atiende a TODOS los usuarios con plan activo, por orden de vencimiento.
+ *     termina las búsquedas pedidas que el navegador dejó a medias (pestaña
+ *     cerrada); nunca empieza una sola.
  *   · el cliente ("Buscar ahora"), con el JWT del usuario:
  *       POST { mode: "tick" }
  *     atiende SOLO los detectores de ese usuario y devuelve si queda trabajo,
@@ -19,8 +25,8 @@
  *      un lote de sondeos / una consulta de Places por tick),
  *   3. avisos de WhatsApp a quien tenga señales nuevas por encima de su
  *      umbral (solo en modo cron: en "Buscar ahora" el usuario está mirando),
- *   4. actualización del plan desde el Hub cuando publicó un reporte más
- *      nuevo (solo cron, a lo sumo una vez por invocación).
+ *   (la re-planificación automática desde el Hub se quitó el 2026-12-08:
+ *      gastaba IA sin pedirlo; queda el botón «Actualizar desde el Hub»).
  * Un detector se RECLAMA (status → running) antes de correr, así dos
  * invocaciones solapadas no repiten trabajo; uno clavado en running más de
  * STALE_MS se considera muerto y se vuelve a tomar.
@@ -34,13 +40,9 @@
  *     (radar-score.ts) y dm_status pending si hay dominio;
  *   · los decision makers que la propia búsqueda ya trajo se guardan gratis.
  *
- * COBRO: por detector cada 30 días, según lo que cuesta correrlo
- * (radarDetectorMonthCost en _shared/credit-costs.ts ↔ js/credit-costs.js:
- * personas 10, datos 30 + 10 por cada 100 empresas sobre 300, web 40,
- * presencia 50), cobrado en el primer tick del período (billed_until). Sin
- * saldo, o con el tope de detectores activos del plan lleno
- * (PLAN_LIMITS.radar_active_detectors), → status 'no_credits' con el motivo
- * en last_error.
+ * COBRO: lo hace radar-plan run_now ANTES de programar la vuelta
+ * (radarScanCost en _shared/credit-costs.ts ↔ js/credit-costs.js). Este
+ * motor no cobra nada.
  *
  * Auth: Bearer <service role> (cron) o <user JWT>. Requiere APOLLO_API_KEY
  * (o Apollo del usuario), la key del motor de IA elegido y, opcionalmente,
@@ -48,22 +50,15 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.117.1";
-import { engineForUser, languageForUser, setRequestLanguage, type Engine, withLlmContext } from "../_shared/llm.ts";
+import { engineForUser, languageForUser, setRequestLanguage, setUsageContext, type Engine, withLlmContext } from "../_shared/llm.ts";
 import { resolveApolloAuth, type ApolloAuth } from "../_shared/apollo-auth.ts";
 import { findDecisionMakers } from "../_shared/radar-apollo.ts";
-import { loadHubDigest, loadSellerContext, type SellerContext } from "../_shared/radar-context.ts";
+import { loadSellerContext, type SellerContext } from "../_shared/radar-context.ts";
 import { canonicalCountry, countryFit } from "../_shared/radar-geo.ts";
 import { KIND_META, maxCompaniesOf, signalFingerprint, type DetectorKind } from "../_shared/radar-plan.ts";
 import { scoreSignal } from "../_shared/radar-score.ts";
 import { TICK_ESTIMATE_MS, runTick, type Candidate, type DetectorRow } from "../_shared/radar-detectors.ts";
 import { notifyUserIfDue } from "../_shared/radar-notify.ts";
-import { detectorsFromHub, type Availability } from "../_shared/radar-planner.ts";
-import { platformKey } from "../_shared/apollo-auth.ts";
-import { minCadenceHours, radarDetectorMonthCost } from "../_shared/credit-costs.ts";
-import { PLAN_LIMITS, planForUser } from "../_shared/billing-plans.ts";
-import { registryAvailableFor } from "../_shared/registry-fetch.ts";
-
-const BILLING_PERIOD_MS = 30 * 86400_000;
 
 const INVOCATION_BUDGET_MS = 115_000;   // holgura bajo el tope de ~150 s
 const STALE_MS = 6 * 60 * 1000;
@@ -238,6 +233,7 @@ async function dmUnit(supa: Json, userFilter: string | null): Promise<number> {
   for (const s of list) {
     const bundle = await bundleFor(supa, s.user_id);
     setRequestLanguage(bundle.language);
+    setUsageContext({ userId: s.user_id, feature: "radar" });
     let dms: Record<string, unknown>[] = [];
     if (bundle.apollo && s.company_domain) {
       dms = await findDecisionMakers(bundle.apollo, s.company_domain, Array.isArray(s.decision_maker_titles) ? s.decision_maker_titles : [], "[radar-monitor]");
@@ -285,68 +281,11 @@ async function claimDetector(supa: Json, userFilter: string | null): Promise<{ d
   return null;
 }
 
-async function billDetector(supa: Json, det: Json): Promise<boolean> {
-  const until = det.billed_until ? Date.parse(det.billed_until) : 0;
-  if (until && until > Date.now()) return true;
-
-  // Tope de detectores pagados a la vez según el plan (los que corren solos
-  // nos cuestan aunque nadie entre). Los ya pagados en su período siguen.
-  const plan = await planForUser(supa, det.user_id);
-  const limit = PLAN_LIMITS[plan].radar_active_detectors;
-  const { count } = await supa.from("radar_detectors")
-    .select("id", { count: "exact", head: true })
-    .eq("user_id", det.user_id).eq("enabled", true).neq("id", det.id)
-    .gt("billed_until", new Date().toISOString());
-  if ((count ?? 0) >= limit) {
-    await supa.from("radar_detectors").update({
-      status: "no_credits",
-      last_error: `Tu plan permite ${limit} detectores activos a la vez. Pausa otro detector${plan === "free" ? " o activa el plan Starter" : ""} y vuelve a activarlo.`,
-      next_run_at: new Date(Date.now() + 86400_000).toISOString(),
-    }).eq("id", det.id);
-    return false;
-  }
-
-  const cost = radarDetectorMonthCost(String(det.kind), maxCompaniesOf(det.config));
-
-  // Prueba gratis: el primer detector de la cuenta corre sus primeros 30 días
-  // sin gastar la bolsa (docs/TRIAL_REVIEW.md). El índice único parcial
-  // ct_user_radar_detector_trial_uidx (migración 20261018000001) deja pasar
-  // una sola fila por cuenta; si ya existe, se cobra como siempre.
-  if (plan === "free") {
-    const { count: used } = await supa.from("credit_transactions")
-      .select("id", { count: "exact", head: true })
-      .eq("user_id", det.user_id).eq("reason", "radar_detector_trial");
-    if ((used ?? 1) === 0) {
-      const { error: trialErr } = await supa.from("credit_transactions")
-        .insert({ user_id: det.user_id, delta: 0, reason: "radar_detector_trial", section_key: String(det.id) });
-      if (!trialErr) {
-        await supa.from("radar_detectors").update({ billed_until: new Date(Date.now() + BILLING_PERIOD_MS).toISOString() }).eq("id", det.id);
-        return true;
-      }
-      // 23505 = otro detector se llevó el período gratis en paralelo.
-      if (trialErr.code !== "23505") console.warn("[radar-monitor] radar_detector_trial:", trialErr.message);
-    }
-  }
-
-  const { data: spent, error } = await supa.rpc("spend_credits", { p_user_id: det.user_id, p_amount: cost });
-  if (error || spent === null || spent === undefined) {
-    await supa.from("radar_detectors").update({
-      status: "no_credits",
-      last_error: `Sin créditos: este detector cuesta ${cost} créditos cada 30 días. Recarga y vuelve a activarlo.`,
-      next_run_at: new Date(Date.now() + 86400_000).toISOString(),
-    }).eq("id", det.id);
-    return false;
-  }
-  await supa.from("credit_transactions").insert({ user_id: det.user_id, delta: -cost, reason: "radar_detector_month", section_key: String(det.id) });
-  await supa.from("radar_detectors").update({ billed_until: new Date(Date.now() + BILLING_PERIOD_MS).toISOString() }).eq("id", det.id);
-  return true;
-}
-
 async function detectorUnit(supa: Json, claimed: { det: Json; plan: Json }): Promise<{ inserted: number; done: boolean; note: string }> {
   const { det, plan } = claimed;
-  if (!(await billDetector(supa, det))) return { inserted: 0, done: true, note: "sin créditos" };
   const bundle = await bundleFor(supa, det.user_id);
   setRequestLanguage(bundle.language);
+  setUsageContext({ userId: det.user_id, feature: "radar" });
   const kind = det.kind as DetectorKind;
   const logs: string[] = [];
   try {
@@ -375,9 +314,9 @@ async function detectorUnit(supa: Json, claimed: { det: Json; plan: Json }): Pro
     } else {
       stats.cycle_new = cycleSoFar;
     }
-    const next = result.done
-      ? new Date(Date.now() + Math.max(minCadenceHours(kind), Number(det.cadence_hours) || 24) * 3600_000).toISOString()
-      : nowIso();
+    // Terminada la vuelta, el detector queda sin programar hasta el próximo
+    // «Buscar empresas nuevas» (antes se reprogramaba solo según su cadencia).
+    const next = result.done ? null : nowIso();
     await supa.from("radar_detectors").update({
       status: "idle", cursor: result.cursor || {}, next_run_at: next, last_success_at: nowIso(), last_error: null, stats,
     }).eq("id", det.id);
@@ -389,53 +328,12 @@ async function detectorUnit(supa: Json, claimed: { det: Json; plan: Json }): Pro
     await supa.from("radar_detectors").update({
       status: unavailable ? "unavailable" : "error",
       last_error: msg,
-      // Un error transitorio se reintenta en 1 h; uno de configuración no se reintenta solo.
-      next_run_at: new Date(Date.now() + (unavailable ? 7 * 86400_000 : 3600_000)).toISOString(),
+      // Nada se reintenta solo: el usuario vuelve a buscar cuando quiera.
+      next_run_at: null,
       stats: { ...(det.stats || {}), last_note: "error: " + msg.slice(0, 120) },
     }).eq("id", det.id);
     return { inserted: 0, done: true, note: "error: " + msg };
   }
-}
-
-// ── plan ← Hub ──────────────────────────────────────────────────────────────
-
-async function hubRefreshUnit(supa: Json): Promise<number> {
-  const { data: plans } = await supa.from("radar_plans").select("id, user_id, hub_synced_at").eq("status", "active").limit(50);
-  for (const plan of (Array.isArray(plans) ? plans : [])) {
-    const hub = await loadHubDigest(supa, plan.user_id);
-    if (!hub.text || !hub.newestAt) continue;
-    const since = plan.hub_synced_at ? Date.parse(plan.hub_synced_at) : 0;
-    if (since && Date.parse(hub.newestAt) <= since) continue;
-    // La re-planificación automática desde el Hub es del plan pago
-    // (PLAN_LIMITS.radar_hub_replan); en el gratis se hace a mano.
-    if (!PLAN_LIMITS[await planForUser(supa, plan.user_id)].radar_hub_replan) continue;
-    // Marcar primero: si el modelo falla, no se reintenta en cada invocación.
-    await supa.from("radar_plans").update({ hub_synced_at: nowIso(), hub_report_keys: hub.keys }).eq("id", plan.id);
-    try {
-      const bundle = await bundleFor(supa, plan.user_id);
-      setRequestLanguage(bundle.language);
-      const av: Availability = {
-        llm_web: true, apollo: !!bundle.apollo || !!platformKey(), apollo_user: !!bundle.apollo && bundle.apollo.mode !== "platform",
-        places: !!Deno.env.get("GOOGLE_PLACES_API_KEY"), probe: true,
-        registry: registryAvailableFor(bundle.ctx.targets.countries),
-      };
-      const { data: existing } = await supa.from("radar_detectors").select("kind, name").eq("plan_id", plan.id);
-      const extra = await detectorsFromHub({ engine: bundle.engine, ctx: bundle.ctx, hubText: hub.text, existing: existing || [], availability: av });
-      if (extra.length) {
-        await supa.from("radar_detectors").insert(extra.map((d) => ({
-          user_id: plan.user_id, plan_id: plan.id, kind: d.kind, name: d.name, rationale: d.rationale, origin: "hub",
-          config: { ...d.config, decision_maker_titles: d.decision_maker_titles }, weight: d.weight, cadence_hours: d.cadence_hours,
-          enabled: true, status: "idle", next_run_at: nowIso(),
-        })));
-        console.log(`[radar-monitor] hub → plan ${plan.id}: +${extra.length} detectores`);
-      }
-      return 1;
-    } catch (e) {
-      console.warn("[radar-monitor] hub refresh:", (e as Error).message);
-      return 1;
-    }
-  }
-  return 0;
 }
 
 // ── main ────────────────────────────────────────────────────────────────────
@@ -461,7 +359,7 @@ Deno.serve(withLlmContext(async (req: Request) => {
 
   const started = Date.now();
   const remaining = () => INVOCATION_BUDGET_MS - (Date.now() - started);
-  const summary = { dm_batches: 0, ticks: 0, inserted: 0, notified: 0, hub_refresh: 0, notes: [] as string[] };
+  const summary = { dm_batches: 0, ticks: 0, inserted: 0, notified: 0, notes: [] as string[] };
   const touched = new Set<string>();
   let units = 0;
 
@@ -486,7 +384,6 @@ Deno.serve(withLlmContext(async (req: Request) => {
     }
 
     if (isCron) {
-      if (remaining() > 60_000) summary.hub_refresh = await hubRefreshUnit(supa);
       // Avisar también a quien tenga señales de invocaciones anteriores sin avisar.
       const { data: pendingUsers } = await supa.from("radar_signals").select("user_id")
         .eq("status", "new").is("notified_at", null).gte("score", 50).limit(200);

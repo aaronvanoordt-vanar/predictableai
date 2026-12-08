@@ -123,7 +123,7 @@ export async function tickChampions(t: TickContext): Promise<TickResult> {
           const res = await callLLM({
             engine: t.engine, system: WEB_CHECK_SYSTEM, user: webCheckPrompt(e, apollo), maxTokens: 700,
             webSearch: 2, claudeWebSearchTool: "web_search_20250305", claudeModel: "claude-haiku-4-5",
-            timeoutMs: WEB_TIMEOUT_MS, retries: 0, logPrefix: "[champions]",
+            timeoutMs: WEB_TIMEOUT_MS, retries: 0, logPrefix: "[champions]", usageLabel: "champion_moves",
           });
           web = normalizeWebEmployment(parseLlmJson(res.text));
           await settleReservation(t.supa, det.user_id, webCost, webCost, "champion_check_web");

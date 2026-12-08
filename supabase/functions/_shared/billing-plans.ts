@@ -118,9 +118,15 @@ export async function planForUser(supa: any, userId: string): Promise<Plan> {
 
 /** Plan de muchos usuarios de una vez (para los crons). Mismo criterio que
  *  `current_plan()`: una cuenta ilimitada (`user_credits.unlimited`) es
- *  growth, si no la suscripción vigente, si no free. */
+ *  growth, si no la suscripción vigente, si no free.
+ *
+ *  Con `{ paidOnly: true }` (crons que gastan IA sin que nadie apriete un
+ *  botón: Hub programado, barrido de playbooks; control de costos 2026-12-08)
+ *  solo cuenta una suscripción pagada: una cuenta ilimitada (el equipo y los
+ *  espacios de cliente que crea) no la tiene, así que queda en free y el
+ *  cron no corre para ella. Si la tabla no se puede leer, nadie corre. */
 // deno-lint-ignore no-explicit-any
-export async function plansForUsers(supa: any, userIds: string[]): Promise<Map<string, Plan>> {
+export async function plansForUsers(supa: any, userIds: string[], opts: { paidOnly?: boolean } = {}): Promise<Map<string, Plan>> {
   const out = new Map<string, Plan>();
   for (const id of userIds) out.set(id, "free");
   if (!userIds.length) return out;
@@ -130,12 +136,14 @@ export async function plansForUsers(supa: any, userIds: string[]): Promise<Map<s
     .in("user_id", userIds);
   if (error) {
     console.warn("[billing] subscriptions:", error.message);
+    if (opts.paidOnly) return out;
     for (const id of userIds) out.set(id, "starter");
     return out;
   }
   for (const r of data ?? []) {
     if (["active", "trialing", "past_due"].includes(r.status)) out.set(r.user_id, normalizePlan(r.plan));
   }
+  if (opts.paidOnly) return out;
   const { data: credits, error: creditsErr } = await supa
     .from("user_credits")
     .select("user_id, unlimited")

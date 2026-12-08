@@ -10,12 +10,14 @@
  *        detectores de origen 'ai' y 'hub'; los que el usuario creó a mano
  *        ('user') se conservan. Países = los del contexto, salvo que el
  *        prompt nombre otros. Primer plan gratis; después RADAR_PLAN_COST.
- *   POST { action: "activate" }     → status active, todos los detectores
- *        disponibles se programan para YA, y el contexto recibe las señales
- *        del plan como disparadores sugeridos (sync_context).
+ *   POST { action: "activate" }     → status active (plan aprobado) y el
+ *        contexto recibe las señales del plan como disparadores sugeridos
+ *        (sync_context). NO programa corridas: el Radar es a pedido.
  *   POST { action: "pause" }
- *   POST { action: "run_now" }      → adelanta a ahora todos los detectores
- *        activos (el cliente luego llama a radar-monitor en bucle).
+ *   POST { action: "run_now", quote? } → «Buscar empresas nuevas»: cobra
+ *        una vuelta por detector encendido (radarScanCost) y los programa
+ *        para ya; el cliente luego llama a radar-monitor en bucle y el cron
+ *        termina lo que quede si cierra la pestaña. Con quote: solo el costo.
  *   POST { action: "add_detector", kind, description }
  *        La IA traduce la descripción a la config del kind elegido
  *        (RADAR_DETECTOR_COST créditos). Origen 'user'.
@@ -45,11 +47,12 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.117.1";
 import { engineForUser, withLlmContext } from "../_shared/llm.ts";
 import { oauthAvailable, platformKey, resolveApolloAuth } from "../_shared/apollo-auth.ts";
 import { analysisSignals, loadHubDigest, loadMarketAnalysis, loadSellerContext } from "../_shared/radar-context.ts";
-import { KIND_META, isDetectorKind, isPlannerKind, normalizeConfig, normalizeDetector, reachForDealSize, type DetectorKind } from "../_shared/radar-plan.ts";
+import { KIND_META, isDetectorKind, isPlannerKind, maxCompaniesOf, normalizeConfig, normalizeDetector, reachForDealSize, type DetectorKind } from "../_shared/radar-plan.ts";
 import {
   detectorFromText, detectorsFromHub, generatePlan, kindAvailable, type Availability,
 } from "../_shared/radar-planner.ts";
-import { CREDIT_COSTS, minCadenceHours } from "../_shared/credit-costs.ts";
+import { CREDIT_COSTS, radarScanCost } from "../_shared/credit-costs.ts";
+import { PLAN_LIMITS, planForUser } from "../_shared/billing-plans.ts";
 import { RADAR_RECIPES, RECIPE_CATEGORIES, buildRecipeDetector, recipeById } from "../_shared/radar-recipes.ts";
 import { canonicalCountries } from "../_shared/radar-geo.ts";
 import { TECH_GROUPS, TECH_RULES, techLabel } from "../_shared/site-probe.ts";
@@ -161,7 +164,8 @@ async function insertDetectors(supa: Json, userId: string, planId: string, list:
       enabled: ok,
       status: ok ? "idle" : "unavailable",
       last_error: ok ? null : unavailableReason(d.kind, av),
-      next_run_at: new Date().toISOString(),
+      // Radar a pedido (2026-12-08): nada corre hasta «Buscar empresas nuevas».
+      next_run_at: null,
     };
   });
   if (!rows.length) return [];
@@ -263,7 +267,9 @@ Deno.serve(withLlmContext(async (req: Request) => {
       const { data: dets } = await supa.from("radar_detectors").select("id, status").eq("plan_id", plan.id);
       if (!Array.isArray(dets) || !dets.length) return json({ error: "El plan no tiene detectores. Genera el plan primero." }, 400, h);
       const now = new Date().toISOString();
-      await supa.from("radar_detectors").update({ next_run_at: now, status: "idle", last_error: null })
+      // Aprobar el plan ya no programa corridas (2026-12-08): el Radar busca
+      // solo cuando el usuario pulsa «Buscar empresas nuevas» (run_now).
+      await supa.from("radar_detectors").update({ status: "idle", last_error: null })
         .eq("plan_id", plan.id).eq("enabled", true).neq("status", "unavailable");
       const { data: saved, error } = await supa.from("radar_plans")
         .update({ status: "active", approved_at: now, last_error: null }).eq("id", plan.id).select("*").single();
@@ -279,26 +285,68 @@ Deno.serve(withLlmContext(async (req: Request) => {
     }
 
     if (action === "run_now") {
-      if (plan.status !== "active") return json({ error: "Activa el monitoreo primero." }, 400, h);
-      // Respeta el piso de cadencia de cada metodología (el mismo que aplica
-      // el motor al reprogramar y el que asume el precio de 30 días): un
-      // detector que terminó hace menos de ese piso no se relanza. Antes cada
-      // clic reiniciaba TODO (páginas de Apollo con la key compartida,
-      // búsquedas web, Google Places) sin ningún tope.
+      // Radar a pedido (2026-12-08, decisión del dueño): una vuelta de cada
+      // detector encendido por clic, cobrada ANTES de correr según
+      // radarScanCost. Con { quote: true } solo devuelve el costo (la UI lo
+      // muestra antes de confirmar). Un detector que todavía tiene su vuelta
+      // en curso (next_run_at puesto) no se vuelve a cobrar ni a programar.
       const { data: dets } = await supa.from("radar_detectors")
-        .select("id, kind, last_success_at")
+        .select("id, kind, config, next_run_at, billed_until")
         .eq("plan_id", plan.id).eq("enabled", true).neq("status", "unavailable");
-      const nowMs = Date.now();
-      let scheduled = 0, held = 0;
-      for (const d of (dets ?? []) as Array<{ id: string; kind: DetectorKind; last_success_at: string | null }>) {
-        const last = d.last_success_at ? Date.parse(d.last_success_at) : 0;
-        if (last && nowMs - last < minCadenceHours(d.kind) * 3600_000) { held++; continue; }
-        await supa.from("radar_detectors")
-          .update({ next_run_at: new Date(nowMs).toISOString(), cursor: {}, status: "idle", last_error: null })
-          .eq("id", d.id);
-        scheduled++;
+      const list = (dets ?? []) as Array<{ id: string; kind: DetectorKind; config: Json; next_run_at: string | null; billed_until: string | null }>;
+      if (!list.length) return json({ error: "No hay detectores encendidos. Enciende al menos uno en el plan." }, 400, h);
+      const tier = await planForUser(supa, user.id);
+      const limit = PLAN_LIMITS[tier].radar_active_detectors;
+      if (list.length > limit) {
+        return json({
+          error: "too_many_detectors",
+          message: `Tu plan permite buscar con ${limit} detectores a la vez y tienes ${list.length} encendidos. Apaga algunos${tier === "free" ? " o activa el plan Starter" : ""} y vuelve a buscar.`,
+        }, 400, h);
       }
-      return json({ status: "ok", scheduled, held }, 200, h);
+      const nowMs = Date.now();
+      const toRun = list.filter((d) => !d.next_run_at);
+      const inProgress = list.length - toRun.length;
+      // Un detector que ya pagó su período de 30 días con el cobro anterior
+      // (billed_until a futuro) corre sin costo hasta que venza.
+      const perDet = toRun.map((d) => ({
+        id: d.id,
+        cost: d.billed_until && Date.parse(d.billed_until) > nowMs ? 0 : radarScanCost(d.kind, maxCompaniesOf(d.config)),
+      }));
+      let cost = perDet.reduce((a, d) => a + d.cost, 0);
+      // Prueba gratis: la primera búsqueda de una cuenta free no cuesta (una
+      // sola fila radar_detector_trial por cuenta, índice único parcial).
+      let trial = false;
+      if (cost > 0 && tier === "free") {
+        const { count: used } = await supa.from("credit_transactions")
+          .select("id", { count: "exact", head: true }).eq("user_id", user.id).eq("reason", "radar_detector_trial");
+        trial = (used ?? 1) === 0;
+      }
+      if (trial) cost = 0;
+      if (body.quote) {
+        return json({ status: "ok", cost, detectors: toRun.length, in_progress: inProgress, trial }, 200, h);
+      }
+      if (!toRun.length) return json({ status: "ok", scheduled: 0, in_progress: inProgress, credits_charged: 0 }, 200, h);
+
+      if (trial) {
+        const { error: trialErr } = await supa.from("credit_transactions")
+          .insert({ user_id: user.id, delta: 0, reason: "radar_detector_trial", section_key: String(plan.id) });
+        if (trialErr) return json({ error: "No se pudo usar la búsqueda gratis. Vuelve a intentarlo." }, 409, h);
+      } else if (cost > 0) {
+        const { data: spent, error: spendErr } = await supa.rpc("spend_credits", { p_user_id: user.id, p_amount: cost });
+        if (spendErr || spent === null || spent === undefined) {
+          const { data: c } = await supa.from("user_credits").select("balance").eq("user_id", user.id).maybeSingle();
+          return json({ error: "insufficient_credits", cost, balance: c?.balance ?? 0 }, 402, h);
+        }
+        await supa.from("credit_transactions").insert({ user_id: user.id, delta: -cost, reason: "radar_scan", section_key: String(plan.id) });
+      }
+      const now = new Date(nowMs).toISOString();
+      await supa.from("radar_detectors")
+        .update({ next_run_at: now, cursor: {}, status: "idle", last_error: null })
+        .in("id", toRun.map((d) => d.id)).is("next_run_at", null);
+      if (plan.status !== "active") {
+        await supa.from("radar_plans").update({ status: "active", approved_at: plan.approved_at || now }).eq("id", plan.id);
+      }
+      return json({ status: "ok", scheduled: toRun.length, in_progress: inProgress, credits_charged: cost, trial }, 200, h);
     }
 
     if (action === "add_detector") {
@@ -398,7 +446,7 @@ Deno.serve(withLlmContext(async (req: Request) => {
       }
       if (typeof body.enabled === "boolean") {
         patch.enabled = body.enabled;
-        if (body.enabled) { patch.next_run_at = new Date().toISOString(); if (existing.status !== "unavailable") patch.status = "idle"; patch.last_error = null; }
+        if (body.enabled) { if (existing.status !== "unavailable") patch.status = "idle"; patch.last_error = null; }
       }
       if (!Object.keys(patch).length) return json({ status: "ok", detector: existing, plan_status: plan.status }, 200, h);
       const { data: saved, error } = await supa.from("radar_detectors").update(patch).eq("id", existing.id).select("*").single();

@@ -54,8 +54,8 @@
     outreach:    { label: 'Generación de mensajes', recommended: 'claude' },
     coach:       { label: 'AI Sales Coach',     recommended: 'openai' },
     onboarding:  { label: 'Onboarding y contexto de empresa', recommended: 'claude' },
-    radar:       { label: 'Radar de señales',   recommended: 'claude' },
-    ai_columns:  { label: 'Columnas IA de Listas', recommended: 'claude' },
+    radar:       { label: 'Radar de señales',   recommended: 'perplexity' },
+    ai_columns:  { label: 'Columnas IA de Listas', recommended: 'perplexity' },
     ai_training: { label: 'Entrenamiento IA (documentos)', recommended: 'claude' },
   };
 

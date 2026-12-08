@@ -10,13 +10,16 @@
 //
 // Recommended engine per feature (mirrored in js/ai-engine.js — keep in sync):
 // (2026-11-17, decisión del dueño: toda la investigación de la plataforma
-// recomienda Claude; Perplexity y OpenAI siguen disponibles por función)
+// recomienda Claude; Perplexity y OpenAI siguen disponibles por función.
+// 2026-12-08, control de costos: el Radar y las columnas IA vuelven a
+// Perplexity `sonar` — son búsquedas cortas y repetitivas, y con Claude cada
+// búsqueda mete miles de tokens de resultados que se cobran como entrada)
 //   intel_hub   → claude      (Intelligence Hub — search-grounded research)
 //   onboarding  → claude      (Intelligence Hub — company enrichment / brief / documents)
 //   outreach    → claude      (Prospección — message writing)
-//   radar       → claude      (Intelligence Hub — signal detection, search-grounded)
+//   radar       → perplexity  (Radar — signal detection, una búsqueda por consulta)
 //   coach       → openai      (AI Sales Coach — en vivo, no es investigación)
-//   ai_columns  → claude      (Listas — columnas IA, una búsqueda corta por fila)
+//   ai_columns  → perplexity  (Listas — columnas IA, una búsqueda corta por fila)
 //   ai_training → claude      (Entrenamiento IA — lectura de documentos y PDFs)
 //
 // Required secrets (only the ones for engines actually used need to be set):
@@ -27,6 +30,7 @@
 
 import { AsyncLocalStorage } from "node:async_hooks";
 import { parseLlmJson as parseLlmJsonRobust } from "./llm-json.ts";
+import { costUsd, usageFromResponse } from "./llm-pricing.ts";
 
 // ── Idioma de salida por petición ────────────────────────────────────────────
 // El usuario elige el idioma de la interfaz (profiles.ui_language, lo escribe
@@ -42,14 +46,42 @@ export const OUTPUT_LANGUAGES: readonly OutputLanguage[] = ["es", "en", "pt-BR"]
 export function isOutputLanguage(v: unknown): v is OutputLanguage {
   return typeof v === "string" && (OUTPUT_LANGUAGES as readonly string[]).includes(v);
 }
-interface LlmRequestContext { language: OutputLanguage }
+interface LlmRequestContext {
+  language: OutputLanguage;
+  /** Para el registro de costos (llm_usage): quién, desde qué función y para qué. */
+  userId?: string;
+  fn?: string;
+  feature?: string;
+}
 const requestContext = new AsyncLocalStorage<LlmRequestContext>();
+
+/** Nombre de la edge function a partir de la URL (/functions/v1/<nombre> o /<nombre>). */
+function functionNameFrom(req: Request): string {
+  try {
+    const parts = new URL(req.url).pathname.split("/").filter(Boolean);
+    const i = parts.indexOf("v1");
+    return (i >= 0 ? parts[i + 1] : parts[0]) || "unknown";
+  } catch (_) {
+    return "unknown";
+  }
+}
 
 /** Envuelve el handler de Deno.serve para que el idioma del usuario llegue a callLLM. */
 export function withLlmContext(
   handler: (req: Request) => Response | Promise<Response>,
 ): (req: Request) => Promise<Response> {
-  return (req: Request) => requestContext.run({ language: "es" }, () => Promise.resolve(handler(req)));
+  return (req: Request) =>
+    requestContext.run({ language: "es", fn: functionNameFrom(req) }, () => Promise.resolve(handler(req)));
+}
+/**
+ * Fija a quién se le atribuye el costo de las próximas llamadas de esta
+ * petición (los crons atienden a varios usuarios en la misma invocación).
+ */
+export function setUsageContext(p: { userId?: string | null; feature?: string | null }): void {
+  const store = requestContext.getStore();
+  if (!store) return;
+  if (p.userId) store.userId = p.userId;
+  if (p.feature) store.feature = p.feature;
 }
 /** Fija el idioma de salida de la petición en curso (no hace nada fuera de withLlmContext). */
 export function setRequestLanguage(lang: unknown): void {
@@ -93,9 +125,9 @@ export const RECOMMENDED_ENGINE: Record<Feature, Engine> = {
   intel_hub:   "claude",
   onboarding:  "claude",
   outreach:    "claude",
-  radar:       "claude",
+  radar:       "perplexity",
   coach:       "openai",
-  ai_columns:  "claude",
+  ai_columns:  "perplexity",
   ai_training: "claude",
 };
 
@@ -132,6 +164,7 @@ export async function engineForUser(
   feature: Feature,
   requested?: unknown,
 ): Promise<Engine> {
+  setUsageContext({ userId, feature });
   try {
     const { data } = await supa
       .from("profiles")
@@ -148,6 +181,7 @@ export async function engineForUser(
 
 /** Lee profiles.ui_language y lo fija como idioma de la petición. Devuelve el idioma. */
 export async function languageForUser(supa: AnySupabase, userId: string): Promise<OutputLanguage> {
+  setUsageContext({ userId });
   try {
     const { data } = await supa.from("profiles").select("ui_language").eq("id", userId).maybeSingle();
     setRequestLanguage(data?.ui_language);
@@ -314,6 +348,10 @@ export interface LlmCall {
   logPrefix?: string;
   /** Idioma de salida. Si falta, se toma el de la petición (withLlmContext + engineForUser). */
   language?: OutputLanguage;
+  /** Etiqueta del registro de costos (p. ej. la sección del Hub o el tipo de detector). */
+  usageLabel?: string;
+  /** Usuario al que se atribuye el costo; si falta, el de la petición. */
+  usageUserId?: string;
 }
 
 export interface LlmResult {
@@ -414,6 +452,7 @@ async function callEngine(opts: LlmCall, deadline: number | null, prefix: string
       ? null
       : setTimeout(() => ctrl.abort(), remaining);
 
+    const startedAt = Date.now();
     try {
       const res = await dispatch(opts, apiKey, ctrl.signal);
       const body = await res.text();
@@ -428,7 +467,9 @@ async function callEngine(opts: LlmCall, deadline: number | null, prefix: string
             if (problem) throw new LlmProviderUnavailableError(opts.engine, problem, `${retryRes.status}: ${retryBody.slice(0, 300)}`);
             throw new Error(`${ENGINE_LABEL[opts.engine]} ${retryRes.status}: ${retryBody.slice(0, 400)}`);
           }
-          return { text: extract(opts.engine, retryBody), engine: opts.engine, model: res.fallbackModel };
+          const text = extract(opts.engine, retryBody);
+          recordUsage(opts, res.fallbackModel, retryBody, startedAt);
+          return { text, engine: opts.engine, model: res.fallbackModel };
         }
         const problem = providerAccountProblem(res.status, body);
         if (problem) throw new LlmProviderUnavailableError(opts.engine, problem, `${res.status}: ${body.slice(0, 300)}`);
@@ -441,7 +482,9 @@ async function callEngine(opts: LlmCall, deadline: number | null, prefix: string
         throw new Error(`${ENGINE_LABEL[opts.engine]} ${res.status}: ${body.slice(0, 400)}`);
       }
 
-      return { text: extract(opts.engine, body), engine: opts.engine, model: res.model };
+      const text = extract(opts.engine, body);
+      recordUsage(opts, res.model, body, startedAt);
+      return { text, engine: opts.engine, model: res.model };
     } catch (e) {
       if (ctrl.signal.aborted) {
         throw new LlmTimeoutError(
@@ -670,6 +713,51 @@ async function callPerplexity(
     body: JSON.stringify(body),
   });
   return tag(res, model, PERPLEXITY_FALLBACK_MODEL);
+}
+
+// ── Registro de costos (public.llm_usage) ───────────────────────────────────
+// Cada llamada exitosa deja una fila con sus tokens, búsquedas y costo en USD
+// (2026-12-08). Nunca rompe ni demora la función: se escribe en segundo plano
+// y cualquier error solo se loguea. Sin SUPABASE_URL / service role (tests) o
+// con LLM_USAGE_LOG=off no se escribe nada.
+function recordUsage(opts: LlmCall, model: string, rawBody: string, startedAt: number): void {
+  try {
+    if (Deno.env.get("LLM_USAGE_LOG") === "off") return;
+    const url = Deno.env.get("SUPABASE_URL");
+    const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+    if (!url || !key) return;
+    const data = JSON.parse(rawBody);
+    const usage = usageFromResponse(opts.engine, data);
+    const cost = costUsd(opts.engine, model, usage);
+    const store = requestContext.getStore();
+    const userId = opts.usageUserId || store?.userId || null;
+    const row = {
+      user_id: userId && /^[0-9a-f-]{36}$/i.test(userId) ? userId : null,
+      function_name: (store?.fn || (opts.logPrefix || "").replace(/[\[\]]/g, "") || "unknown").slice(0, 80),
+      feature: store?.feature ?? null,
+      label: (opts.usageLabel || "").slice(0, 120) || null,
+      engine: opts.engine,
+      model,
+      input_tokens: usage.input_tokens,
+      output_tokens: usage.output_tokens,
+      cache_read_tokens: usage.cache_read_tokens,
+      cache_write_tokens: usage.cache_write_tokens,
+      web_searches: usage.web_searches,
+      cost_usd: Math.round(cost * 1e6) / 1e6,
+      duration_ms: Date.now() - startedAt,
+    };
+    const p = fetch(`${url}/rest/v1/llm_usage`, {
+      method: "POST",
+      headers: { apikey: key, Authorization: `Bearer ${key}`, "Content-Type": "application/json", Prefer: "return=minimal" },
+      body: JSON.stringify(row),
+    }).then(async (r) => {
+      if (!r.ok) console.warn("[llm-usage]", r.status, (await r.text()).slice(0, 200));
+    }).catch((e) => console.warn("[llm-usage]", (e as Error).message));
+    // @ts-ignore — Supabase Edge Runtime global
+    if (typeof EdgeRuntime !== "undefined" && EdgeRuntime.waitUntil) EdgeRuntime.waitUntil(p);
+  } catch (e) {
+    console.warn("[llm-usage]", (e as Error).message);
+  }
 }
 
 // ── Response parsing ─────────────────────────────────────────────────────────
