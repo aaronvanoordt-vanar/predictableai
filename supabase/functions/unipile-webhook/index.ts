@@ -18,11 +18,15 @@
  *    name}. `name` es el estado firmado (user_id.firma): solo así se ata una
  *    cuenta de LinkedIn a un usuario. Se relee la cuenta en Unipile antes de
  *    guardarla.
- *  • message_received: cada mensaje del chat (del lead o propio, también los
- *    que el usuario escribe a mano en LinkedIn) es una fila de inbox_messages
- *    sin duplicar (índice único provider + provider_message_id). Uno del lead
- *    detiene la cadencia, igual que con Dripify; un «no me escribas» es baja
- *    (lista de supresión, `_shared/suppression.ts`).
+ *  • message_received: la Bandeja muestra SOLO lo que pasa por Predictable
+ *    (2026-12-08, pedido del dueño). Un mensaje propio nunca se guarda desde
+ *    aquí: lo que envía Predictable ya lo guardaron campaign-run / inbox-send
+ *    al enviarlo, y lo que el usuario escribe a mano en LinkedIn no es de
+ *    Predictable. Un mensaje del lead entra solo si es un lead de campaña, de
+ *    un chat que Predictable escribió o de una invitación enviada desde Listas
+ *    (`fromPredictable`); las conversaciones personales del usuario se ignoran.
+ *    Uno que entra detiene la cadencia, igual que con Dripify; un «no me
+ *    escribas» es baja (lista de supresión, `_shared/suppression.ts`).
  *  • new_relation: el lead aceptó la invitación → linkedin_connected_at.
  *  • account_status: credenciales vencidas / checkpoint / detenida → la cuenta
  *    queda retenida (config.send_block sin fecha) hasta reconectar.
@@ -90,6 +94,24 @@ async function findLead(db: SupabaseClient, userId: string, providerId: string, 
     }
   }
   return { member, ens };
+}
+
+/**
+ * ¿Este chat de LinkedIn es de Predictable? Sí si el lead está en una campaña
+ * del usuario, si Predictable ya escribió en el chat (campaña o Bandeja) o si
+ * se le mandó la invitación desde Listas. Lo demás es una conversación
+ * personal del usuario en LinkedIn y no entra a la Bandeja.
+ */
+async function fromPredictable(db: SupabaseClient, userId: string, chatId: string, member: Json | null, ens: Json[]): Promise<boolean> {
+  if (ens.length) return true;
+  const { data: sent } = await db.from("inbox_messages").select("id")
+    .eq("user_id", userId).eq("provider", "unipile").eq("provider_conversation_id", chatId).eq("direction", "out")
+    .or("payload->>source.is.null,payload->>source.eq.inbox").limit(1);
+  if (sent?.length) return true;
+  if (!member) return false;
+  const { data: invite } = await db.from("campaign_events").select("id")
+    .eq("user_id", userId).eq("member_id", member.id).eq("channel", "linkedin").eq("type", "connection_sent").limit(1);
+  return !!invite?.length;
 }
 
 /** Evento atribuido al paso de LinkedIn que provocó la señal (contadores por paso + aprendizaje). */
@@ -186,25 +208,25 @@ Deno.serve(async (req) => {
 
     // ── Mensaje ──────────────────────────────────────────────────────────────
     if (!ev.messageId || !ev.chatId) return json({ ignored: true, reason: "no message id" });
-    // En un mensaje propio, el lead es el otro participante del chat.
-    const other = ev.own
-      ? (Array.isArray(payload?.attendees) ? payload.attendees : []).find((a: Json) => String(a?.attendee_provider_id ?? "") !== String(payload?.account_info?.user_id ?? ""))
-      : null;
-    const leadProviderId = ev.own ? String(other?.attendee_provider_id ?? "") : ev.senderProviderId;
-    const leadUrl = ev.own ? String(other?.attendee_profile_url ?? "") : ev.senderProfileUrl;
-    const leadName = ev.own ? String(other?.attendee_name ?? "") : ev.senderName;
+    // Lo propio que salió de Predictable ya está en la Bandeja (lo guardó quien
+    // lo envió); lo escrito a mano en LinkedIn no se muestra.
+    if (ev.own) return json({ ignored: true, reason: "own message" });
+    const leadProviderId = ev.senderProviderId;
+    const leadUrl = ev.senderProfileUrl;
+    const leadName = ev.senderName;
     const { member, ens } = await findLead(db, userId, leadProviderId, leadUrl, ev.chatId);
+    if (!(await fromPredictable(db, userId, ev.chatId, member, ens))) return json({ ignored: true, reason: "not from predictable" });
     const primary: Json | null = ens.find((e) => LIVE.includes(e.status)) ?? ens[0] ?? null;
 
     const { data: inserted, error } = await db.from("inbox_messages").upsert({
       user_id: userId, member_id: member?.id ?? null, channel: "linkedin", provider: "unipile",
-      direction: ev.own ? "out" : "in",
+      direction: "in",
       contact_ref: member?.linkedin_url || leadUrl || leadProviderId,
       body: ev.text || (ev.attachments.length ? MEDIA_LABEL[ev.attachments[0].type] : ""), provider_message_id: ev.messageId, provider_conversation_id: ev.chatId,
-      status: ev.own ? "sent" : "delivered", sent_at: ev.at,
+      status: "delivered", sent_at: ev.at,
       campaign_id: primary?.campaign_id ?? null, enrollment_id: primary?.id ?? null,
       payload: {
-        source: "unipile_webhook", chat_id: ev.chatId, provider_id: leadProviderId || null, account_id: acc.id,
+        source: "unipile_webhook", predictable: true, chat_id: ev.chatId, provider_id: leadProviderId || null, account_id: acc.id,
         // Fotos, audios y archivos: el archivo se baja después (inbox-send media).
         ...(ev.attachments.length ? { type: ev.attachments[0].type, media: true, file_name: ev.attachments[0].name, attachments: ev.attachments } : {}),
         ...(member ? {} : { lead: { name: leadName || null, linkedin_url: leadUrl || null } }),
@@ -213,7 +235,7 @@ Deno.serve(async (req) => {
     if (error) console.warn("[unipile-webhook] bandeja:", error.message);
     // El mismo mensaje que el motor ya guardó al enviarlo (o un aviso repetido).
     const isNew = !error && !!inserted?.length;
-    if (ev.own || !isNew) return json({ ok: true, new: isNew });
+    if (!isNew) return json({ ok: true, new: isNew });
 
     // «No me escribas» por LinkedIn = baja: enrolamiento `unsubscribed`, CRM
     // `dado_de_baja` y lista de supresión (todos sus datos, todos los canales).
