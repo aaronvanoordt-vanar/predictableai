@@ -292,8 +292,67 @@ export async function resolveApolloAuth(svc: SupabaseClient, userId: string): Pr
   }
 
   const key = platformKey();
-  if (!key) throw new ApolloError("APOLLO_API_KEY secret not configured", 503);
+  if (!key) throw new ApolloError("apollo_unavailable", 503);
   return { headers: { "x-api-key": key }, mode: "platform" };
+}
+
+/**
+ * ¿Funciona la key de Apollo de la plataforma? (2026-12-09, pedido del dueño)
+ * Todas las cuentas buscan y enriquecen con ella por defecto («datos
+ * integrados»): si falta o Apollo la rechaza, el enriquecimiento falla fila
+ * por fila sin que nadie lo note. La UI lo usa para avisar en rojo y frenar
+ * «Enriquecer» antes de encolar.
+ *   ok: true  → la key existe y Apollo la aceptó.
+ *   ok: false → falta (missing) o Apollo la rechazó (rejected: 401/403).
+ *   ok: null  → no se pudo comprobar (Apollo saturado o caído): no se bloquea.
+ */
+export interface PlatformApolloHealth {
+  available: boolean;
+  ok: boolean | null;
+  reason?: "missing" | "rejected" | "unreachable";
+  checked_at: string;
+}
+
+/** Veredicto puro a partir de si hay key y del status HTTP de /users/api_profile (null = sin respuesta). */
+export function classifyPlatformHealth(hasKey: boolean, status: number | null, now = new Date()): PlatformApolloHealth {
+  const checked_at = now.toISOString();
+  if (!hasKey) return { available: false, ok: false, reason: "missing", checked_at };
+  if (status !== null && status >= 200 && status < 300) return { available: true, ok: true, checked_at };
+  if (status === 401 || status === 403) return { available: true, ok: false, reason: "rejected", checked_at };
+  return { available: true, ok: null, reason: "unreachable", checked_at };
+}
+
+let platformHealthCache: { at: number; value: PlatformApolloHealth } | null = null;
+const HEALTH_TTL_OK_MS = 10 * 60 * 1000;
+const HEALTH_TTL_BAD_MS = 2 * 60 * 1000;
+
+/** Comprueba la key de la plataforma con GET /users/api_profile (no gasta créditos). Cache por instancia. */
+export async function platformApolloHealth(force = false): Promise<PlatformApolloHealth> {
+  const c = platformHealthCache;
+  if (!force && c && Date.now() - c.at < (c.value.ok ? HEALTH_TTL_OK_MS : HEALTH_TTL_BAD_MS)) return c.value;
+  const key = platformKey();
+  let status: number | null = null;
+  if (key) {
+    try {
+      const res = await fetch(APOLLO_API + "/users/api_profile", {
+        headers: { "x-api-key": key, Accept: "application/json", "Cache-Control": "no-cache" },
+        signal: AbortSignal.timeout(8_000),
+      });
+      status = res.status;
+      await res.body?.cancel();
+    } catch (e) {
+      console.warn("[apollo-auth] platform health:", (e as Error).message);
+    }
+  }
+  const value = classifyPlatformHealth(!!key, status);
+  if (value.ok === false) console.error(`[apollo-auth] APOLLO_API_KEY no sirve (${value.reason}${status ? ", HTTP " + status : ""})`);
+  platformHealthCache = { at: Date.now(), value };
+  return value;
+}
+
+/** Ante un 401/403 de Apollo con la key de la plataforma: que la próxima consulta lo vuelva a medir. */
+export function forgetPlatformHealth(): void {
+  platformHealthCache = null;
 }
 
 /**

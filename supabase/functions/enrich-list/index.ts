@@ -58,7 +58,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.117.1";
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.117.1";
-import { ApolloError, apolloCall, resolveApolloAuth } from "../_shared/apollo-auth.ts";
+import { ApolloError, apolloCall, forgetPlatformHealth, resolveApolloAuth } from "../_shared/apollo-auth.ts";
 import type { ApolloAuth } from "../_shared/apollo-auth.ts";
 import { blockedInPlatformMode } from "../_shared/apollo-platform.ts";
 import { apolloBillableCount, CREDIT_COSTS } from "../_shared/credit-costs.ts";
@@ -128,6 +128,17 @@ function isTransient(e: unknown): boolean {
 // (_shared/credits.ts). Antes se leía el saldo, se llamaba a Apollo con la key
 // compartida y se cobraba al final: el cron y el disparo del navegador corren
 // a la vez, los dos pasaban la lectura y solo uno pagaba.
+
+// Apollo sin credencial que sirva (2026-12-09): ni el Apollo propio ni la key
+// de la plataforma. La respuesta lleva `apollo_down` para que la app lo avise
+// en rojo en vez de dejar cada fila con un error que nadie mira.
+const APOLLO_DOWN_MSG = "Apollo no está disponible: no se pudo enriquecer. Conecta tu Apollo en Buscar (Base de datos) o avisa al equipo de Predictable.";
+const APOLLO_REJECTED_MSG = "Apollo rechazó la API key de tu cuenta conectada. Vuelve a conectarla en Buscar (Base de datos → Cambiar API key).";
+
+/** 401 de Apollo = la credencial ya no sirve (no es culpa de la fila). */
+function isAuthRejected(e: unknown): boolean {
+  return e instanceof ApolloError && e.status === 401;
+}
 
 const NO_CREDITS = "Sin créditos de predictable.ai para la cuenta de Apollo compartida. Recarga o conecta tu Apollo y vuelve a enriquecer.";
 
@@ -235,6 +246,12 @@ async function processEmailRows(svc: SupabaseClient, auth: ApolloAuth, userId: s
     matches = alignMatches(rows.map((r) => r.apollo_person_id), res?.matches);
   } catch (e) {
     await refundCredits(svc, userId, cost, "enrich_email_refund");
+    if (isAuthRejected(e)) {
+      // La credencial no sirve: se cierran con el motivo (se vuelven a pedir cuando Apollo funcione).
+      markApolloDown(stats, auth);
+      for (const r of rows) { await finishRow(svc, r.id, failPatch(r, apolloDownMessage(auth))); stats.failed++; }
+      return;
+    }
     const msg = "Guardado sin email — " + (e as Error).message;
     for (const r of rows) {
       if (isTransient(e) && r.enrich_attempts < MAX_ATTEMPTS) { await releaseRow(svc, r.id, msg); stats.retried++; }
@@ -341,6 +358,12 @@ async function processFullRow(svc: SupabaseClient, auth: ApolloAuth, userId: str
     await refundCredits(svc, userId, cost, revealPhones ? "enrich_phone_refund" : "enrich_email_refund");
     const revert: Record<string, unknown> = {};
     if (revealPhones && (prevPhoneStatus === "none" || prevPhoneStatus === "unavailable")) revert.phone_status = prevPhoneStatus;
+    if (isAuthRejected(e)) {
+      markApolloDown(stats, auth);
+      await finishRow(svc, r.id, { ...revert, ...failPatch(r, apolloDownMessage(auth)) });
+      stats.failed++;
+      return;
+    }
     if (isTransient(e) && r.enrich_attempts < MAX_ATTEMPTS) {
       if (Object.keys(revert).length) await svc.from("prospect_list_members").update(revert).eq("id", r.id);
       await releaseRow(svc, r.id, (e as Error).message);
@@ -560,7 +583,24 @@ const NO_CREDITS_WATERFALL = "Sin créditos para seguir buscando con otros prove
 
 // ── lote ───────────────────────────────────────────────────────────────────
 
-interface Stats { enriched: number; noData: number; failed: number; retried: number; deferred: number }
+interface Stats {
+  enriched: number; noData: number; failed: number; retried: number; deferred: number;
+  /** «unavailable» (sin credencial), «platform_rejected» o «own_rejected» (Apollo devolvió 401). */
+  apollo_down?: string | null;
+  /** Usuarios cuyo Apollo ya falló en esta invocación: sus demás filas no vuelven a llamar. */
+  downUsers?: Set<string>;
+}
+
+function markApolloDown(stats: Stats, auth: ApolloAuth | null) {
+  const kind = !auth ? "unavailable" : auth.mode === "platform" ? "platform_rejected" : "own_rejected";
+  if (auth?.mode === "platform") forgetPlatformHealth();
+  stats.apollo_down = stats.apollo_down || kind;
+  console.error("[enrich-list] Apollo no disponible:", kind);
+}
+
+function apolloDownMessage(auth: ApolloAuth | null): string {
+  return auth && auth.mode !== "platform" ? APOLLO_REJECTED_MSG : APOLLO_DOWN_MSG;
+}
 
 async function processUserRows(svc: SupabaseClient, userId: string, rows: Json[], stats: Stats, authCache: Map<string, ApolloAuth | Error>, wf: Waterfall) {
   // Filas que ya se reclamaron demasiadas veces sin terminar (la invocación
@@ -593,7 +633,8 @@ async function processUserRows(svc: SupabaseClient, userId: string, rows: Json[]
     authCache.set(userId, auth);
   }
   if (auth instanceof Error) {
-    for (const r of live) { await finishRow(svc, r.id, failPatch(r, "Apollo no disponible — " + auth.message)); stats.failed++; }
+    markApolloDown(stats, null);
+    for (const r of live) { await finishRow(svc, r.id, failPatch(r, APOLLO_DOWN_MSG)); stats.failed++; }
     return;
   }
 
@@ -604,9 +645,17 @@ async function processUserRows(svc: SupabaseClient, userId: string, rows: Json[]
     const listIds = [...new Set(emailRows.map((r) => r.list_id))];
     const { data: lists } = await svc.from("prospect_lists").select("id, name").in("id", listIds);
     const names = new Map<string, string>((lists || []).map((l: Json) => [l.id, l.name]));
+    const before = stats.apollo_down;
     await processEmailRows(svc, auth, userId, emailRows, names, stats);
+    if (stats.apollo_down && stats.apollo_down !== before) (stats.downUsers ??= new Set()).add(userId);
   }
-  for (const r of fullRows) await processFullRow(svc, auth, userId, r, stats, wf);
+  for (const r of fullRows) {
+    // Apollo ya rechazó la credencial de este usuario: no gastar una llamada por fila.
+    if (stats.downUsers?.has(userId)) { await finishRow(svc, r.id, failPatch(r, apolloDownMessage(auth))); stats.failed++; continue; }
+    const before = stats.apollo_down;
+    await processFullRow(svc, auth, userId, r, stats, wf);
+    if (stats.apollo_down && stats.apollo_down !== before) (stats.downUsers ??= new Set()).add(userId);
+  }
 }
 
 Deno.serve(async (req: Request) => {
@@ -674,7 +723,8 @@ Deno.serve(async (req: Request) => {
     }
   } catch (e) {
     console.error("[enrich-list]", (e as Error).message);
-    return json({ error: (e as Error).message, ...stats, batches }, 500, h);
+    const { downUsers: _down, ...out } = stats;
+    return json({ error: (e as Error).message, ...out, batches }, 500, h);
   }
 
   // Lo que sigue en cola (para que el navegador sepa si volver a llamar).
@@ -683,5 +733,6 @@ Deno.serve(async (req: Request) => {
   if (userFilter) q = q.eq("user_id", userFilter);
   const { count } = await q;
 
-  return json({ ok: true, batches, ...stats, remaining: count ?? 0 }, 200, h);
+  const { downUsers: _down, ...out } = stats;
+  return json({ ok: true, batches, ...out, apollo_down: stats.apollo_down ?? null, remaining: count ?? 0 }, 200, h);
 });
