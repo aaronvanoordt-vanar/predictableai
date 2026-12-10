@@ -1,5 +1,6 @@
 /**
- * radar-live.js — Radar de señales de compra: el motor siempre encendido
+ * radar-live.js — Radar de señales de compra (a pedido desde el 2026-12-08:
+ *                  solo busca cuando el usuario pulsa «Buscar empresas nuevas»)
  *
  * Desde 2026-09-18 la página del Radar (#radar-shell, page-radar de
  * index.html) la pinta este módulo, con cuatro pestañas:
@@ -276,8 +277,8 @@
       }
       if (!state.plan) await load();
       state.notice = r.plan_status === 'active' || (state.plan && state.plan.status === 'active')
-        ? 'Listo: el seguimiento corre con el monitoreo del Radar.'
-        : 'Listo. El seguimiento corre con el monitoreo del Radar: actívalo para que empiece a chequear.';
+        ? 'Listo: el seguimiento corre cada vez que pulsas «Buscar empresas nuevas».'
+        : 'Listo: el seguimiento corre cada vez que pulsas «Buscar empresas nuevas».';
     });
   }
 
@@ -395,8 +396,7 @@
       '<div class="rl-hero-s">Cuando alguien que ya te compró o te respondió bien se muda a otra empresa, esa empresa es la reunión más cálida que vas a conseguir. El Radar chequea a tus champions con Apollo (y, si Apollo no los ubica, con una búsqueda web pública) y te avisa con la señal «Tu champion se mudó a…». No se lee LinkedIn por API ni se scrapea.</div>';
     if (!det) {
       h += '<div class="rl-hero-btns"><button class="btn btn-primary btn-sm" data-act="ch-enable"' + (state.busy ? ' disabled' : '') + '>Activar seguimiento</button>' +
-        '<span class="rl-cost"><span data-credit-cost="radar_detector_month" data-credit-pos="inside"></span></span>' +
-        '<span class="rl-muted rl-xs">Corre como un detector de personas (10 créditos cada 30 días). Con la cuenta de Apollo de la plataforma, cada persona encontrada cuesta 2 créditos; con tu propio Apollo, lo paga tu cuenta.</span></div>';
+        '<span class="rl-muted rl-xs">Corre como un detector de personas: 1 crédito en cada búsqueda. Con la cuenta de Apollo de la plataforma, cada persona encontrada cuesta 2 créditos; con tu propio Apollo, lo paga tu cuenta.</span></div>';
     } else {
       const st = det.status || 'idle';
       h += '<div class="rl-det-ctl">' +
@@ -405,10 +405,10 @@
         '<label class="rl-lbl-in">Tope <select class="rl-select rl-select-sm" data-act="ch-cap">' + MAX_CHECKS_MONTH.map((n) => '<option value="' + n + '"' + (cfg.max_checks_month === n ? ' selected' : '') + '>' + n + ' chequeos cada 30 días</option>').join('') + '</select></label>' +
         '<label class="rl-chk" title="Solo cuando Apollo no ubica a la persona en su empresa"><input type="checkbox" data-act="ch-web"' + (cfg.web_fallback ? ' checked' : '') + '> Confirmar en la web <span class="rl-cost"><span data-credit-cost="champion_web_check" data-credit-pos="inside"></span></span></label>' +
         '</div>' +
-        '<div class="rl-det-foot">' + (st === 'unavailable' || st === 'no_credits' || st === 'error' ? '<span class="rl-st rl-st-bad">' + esc(STATUS_LABEL[st] || st) + '</span>' : det.enabled ? '<span class="rl-st">' + (det.next_run_at && new Date(det.next_run_at) > new Date() ? 'Próxima corrida ' + esc(nextTime(det.next_run_at)) : 'En cola') + '</span>' : '<span class="rl-st">Apagado</span>') +
+        '<div class="rl-det-foot">' + (st === 'unavailable' || st === 'no_credits' || st === 'error' ? '<span class="rl-st rl-st-bad">' + esc(STATUS_LABEL[st] || st) + '</span>' : det.enabled ? '<span class="rl-st">' + (det.next_run_at ? 'En cola' : 'Corre en tu próxima búsqueda') + '</span>' : '<span class="rl-st">Apagado</span>') +
         (det.stats && det.stats.last_note ? '<span class="rl-muted rl-xs">' + esc(detNote(det.stats.last_note)) + '</span>' : '') + '</div>' +
         (det.last_error ? '<div class="rl-det-err">' + esc(detError(det.last_error)) + '</div>' : '');
-      if (!planActive) h += '<div class="rl-alert rl-alert-warn">El seguimiento corre con el monitoreo del Radar, que está ' + (state.plan && state.plan.status === 'paused' ? 'en pausa' : 'sin activar') + '. <button class="rl-link" data-act="tab" data-tab="plan">Ir al plan</button></div>';
+      if (!planActive) h += '<div class="rl-alert rl-alert-warn">El seguimiento corre cuando pulsas «Buscar empresas nuevas» en el Radar. <button class="rl-link" data-act="tab" data-tab="plan">Ir al plan</button></div>';
     }
     h += '</div>';
 
@@ -570,18 +570,19 @@
       state.tab = 'plan';
       state.notice = 'Plan listo: ' + (r.detectors || []).length + ' detectores, uno por cada señal de tu análisis de mercado' +
         (r.reach ? ', ' + r.reach + ' empresas por corrida según tu ticket promedio' : '') +
-        '. Revísalos y activa el monitoreo.' + (r.credits_charged ? '' : ' (El primer plan es gratis.)');
+        '. Revísalos y pulsa «Buscar empresas nuevas».' + (r.credits_charged ? '' : ' (El primer plan es gratis.)');
     });
   }
 
+  // Aprobar el plan ya no deja nada corriendo solo (2026-12-08): aprueba y
+  // lanza la primera búsqueda, que pide confirmar su costo.
   function activate() {
-    return run('Activando…', async () => {
+    return run('Preparando…', async () => {
       const r = await post('radar-plan', { action: 'activate' });
       await load();
       const ctx = r.context || {};
-      state.notice = 'Monitoreo activado. ' + (ctx.filled ? 'Tus señales de compra en el contexto se completaron con el plan. ' : (ctx.suggested && ctx.suggested.length ? 'El contexto ya ofrece estas señales para agregarlas con un clic. ' : ''));
-      driveNow();
-    });
+      state.notice = ctx.filled ? 'Tus señales de compra en el contexto se completaron con el plan.' : (ctx.suggested && ctx.suggested.length ? 'El contexto ya ofrece estas señales para agregarlas con un clic.' : '');
+    }).then(() => { if (state.plan && state.plan.status === 'active') driveNow(); });
   }
 
   function pause() {
@@ -599,13 +600,27 @@
 
   async function driveNow() {
     if (state.driving) return;
-    if (!state.plan || state.plan.status !== 'active') { state.error = 'Activa el monitoreo primero.'; render(); return; }
+    if (!state.plan) { state.error = 'Diseña tu plan de señales primero.'; render(); return; }
+    // Radar a pedido (2026-12-08): cada búsqueda cobra por detector encendido.
+    // Primero se pide el costo y el usuario lo confirma; nada corre solo.
+    let quote;
+    try { quote = await post('radar-plan', { action: 'run_now', quote: true }); }
+    catch (e) { state.error = e.message || String(e); render(); return; }
+    if (!quote.detectors && quote.in_progress) { state.notice = 'Tus detectores ya están buscando.'; }
+    else {
+      const ask = quote.trial ? 'Tu primera búsqueda es gratis. ¿Buscar ahora?'
+        : !quote.cost ? '¿Buscar empresas nuevas ahora?'
+        : quote.detectors === 1 ? 'Esta búsqueda corre 1 detector y cuesta ' + quote.cost + ' créditos. ¿Buscar ahora?'
+        : 'Esta búsqueda corre ' + quote.detectors + ' detectores y cuesta ' + quote.cost + ' créditos. ¿Buscar ahora?';
+      if (!global.confirm((global.i18n && global.i18n.t) ? global.i18n.t(ask) : ask)) return;
+    }
     state.driving = true; state.driveStop = false; state.driveLog = ['Programando detectores…'];
     render();
     try {
-      const r = await post('radar-plan', { action: 'run_now' });
-      state.driveLog.push(r.scheduled === 1 ? '1 detector en cola.' : r.scheduled + ' detectores en cola.');
-      if (r.held) state.driveLog.push(r.held === 1 ? '1 detector corrió hace poco: espera su cadencia mínima antes de volver a buscar.' : r.held + ' detectores corrieron hace poco: esperan su cadencia mínima antes de volver a buscar.');
+      const r = quote.detectors ? await post('radar-plan', { action: 'run_now' }) : { scheduled: 0, in_progress: quote.in_progress };
+      if (r.scheduled) state.driveLog.push(r.scheduled === 1 ? '1 detector buscando.' : r.scheduled + ' detectores buscando.');
+      if (r.credits_charged) state.driveLog.push('Se cobraron ' + r.credits_charged + ' créditos.');
+      if (r.in_progress) state.driveLog.push('Los detectores que ya estaban buscando no se cobran de nuevo.');
       let guard = 0;
       while (!state.driveStop && guard++ < 60) {
         const t = await post('radar-monitor', { mode: 'tick' });
@@ -616,7 +631,7 @@
         if (!t.pending) break;
         if (!t.ticks && !t.dm_batches) break; // nada corrió: otro proceso lo tiene o no hay presupuesto
       }
-      state.driveLog.push(state.driveStop ? 'Detenido. Lo que quede lo sigue el motor en segundo plano.' : 'Listo. El motor sigue corriendo solo según la cadencia de cada detector.');
+      state.driveLog.push(state.driveStop ? 'Detenido. Lo que quede lo termina el motor en segundo plano.' : 'Listo. El Radar no vuelve a buscar hasta que lo pidas.');
     } catch (e) {
       state.driveLog.push('Error: ' + (e.message || e));
     } finally {
@@ -632,7 +647,7 @@
       await post('radar-plan', { action: 'add_detector', kind: f.kind, description: f.description.trim() });
       state.addForm = { kind: f.kind, description: '', open: false };
       await load();
-      state.notice = 'Detector agregado. Si el monitoreo está activo, corre en el próximo ciclo.';
+      state.notice = 'Detector agregado. Corre en tu próxima búsqueda.';
     });
   }
 
@@ -838,15 +853,13 @@
   // mismo patrón que AI Sales Coach) y, dentro del shell, la fila de pestañas.
   function topbarActionsHtml() {
     const planStatus = state.plan ? state.plan.status : 'none';
-    const pill = planStatus === 'active'
-      ? '<span class="rl-pill rl-pill-on"><span class="rl-dot"></span>Monitoreo activo</span>'
-      : planStatus === 'paused' ? '<span class="rl-pill">Monitoreo en pausa</span>'
-      : planStatus === 'draft' ? '<span class="rl-pill">Plan sin activar</span>'
-      : '<span class="rl-pill">Sin plan de señales</span>';
+    // El Radar ya no corre solo (2026-12-08): no hay «monitoreo activo», hay
+    // un botón que busca y cobra por detector.
+    const pill = planStatus === 'none' ? '<span class="rl-pill">Sin plan de señales</span>' : '';
     const primary = planStatus === 'active'
-      ? '<button class="btn btn-primary btn-sm" data-act="drive"' + (state.driving || state.busy ? ' disabled' : '') + ' title="Corre todos los detectores ahora">Buscar ahora</button>'
+      ? '<button class="btn btn-primary btn-sm" data-act="drive"' + (state.driving || state.busy ? ' disabled' : '') + ' title="Corre una vuelta de cada detector encendido; cobra créditos por detector">Buscar empresas nuevas</button>'
       : planStatus === 'draft' || planStatus === 'paused'
-        ? '<button class="btn btn-primary btn-sm" data-act="activate"' + (state.busy ? ' disabled' : '') + '>Activar monitoreo</button>'
+        ? '<button class="btn btn-primary btn-sm" data-act="activate"' + (state.busy || state.driving ? ' disabled' : '') + ' title="Corre una vuelta de cada detector encendido; cobra créditos por detector">Buscar empresas nuevas</button>'
         : '<button class="btn btn-primary btn-sm" data-act="tab" data-tab="plan">Diseñar mi plan</button>';
     return pill + primary;
   }
@@ -1132,7 +1145,7 @@
       '<input class="rl-search" type="search" placeholder="Buscar empresa…" value="' + esc(state.filters.q) + '" data-act="filter-q">' +
       '</div>' + activeFiltersHtml();
     if (state.plan.status !== 'active') {
-      h += '<div class="rl-alert rl-alert-warn">El monitoreo no está activo: el feed no recibe señales nuevas. <button class="rl-link" data-act="tab" data-tab="plan">Ir al plan</button></div>';
+      h += '<div class="rl-alert rl-alert-warn">Todavía no buscaste con este plan: pulsa «Buscar empresas nuevas». <button class="rl-link" data-act="tab" data-tab="plan">Ir al plan</button></div>';
     }
     const reserve = reserveCount();
     if (state.filters.status === 'new' && (c.new || reserve)) {
@@ -1161,8 +1174,8 @@
         : state.signals.length
         ? 'Ninguna señal coincide con estos filtros.' + (anyFilter() ? ' <button class="rl-link" data-act="fclear-all">Limpiar filtros</button>' : '')
         : (state.plan.status === 'active'
-          ? (anyPending ? 'Los detectores están corriendo. Las señales aparecen aquí en cuanto se confirman.' : 'Todavía no hay señales. Pulsa "Buscar ahora" en el plan para no esperar al próximo ciclo.')
-          : 'Activa el monitoreo en la pestaña Plan de señales.')) + '</div>';
+          ? (anyPending ? 'Los detectores están corriendo. Las señales aparecen aquí en cuanto se confirman.' : 'Todavía no hay señales. Pulsa «Buscar empresas nuevas» para que el Radar busque.')
+          : 'Pulsa «Buscar empresas nuevas» para que el Radar busque.')) + '</div>';
     } else {
       h += '<div class="rl-list">' + list.map(signalCardHtml).join('') + '</div>';
     }
@@ -1322,7 +1335,7 @@
       const r = await post('radar-plan', { action: 'add_recipe', recipe_id: id });
       if (rec && r.detector) rec.added_detector_id = r.detector.id;
       await load();
-      state.notice = 'Agregaste «' + (rec ? rec.name : 'el detector') + '».' + (state.plan && state.plan.status === 'active' ? ' Corre en el próximo ciclo.' : ' Activa el monitoreo para que empiece a buscar.');
+      state.notice = 'Agregaste «' + (rec ? rec.name : 'el detector') + '».' +  ' Corre en tu próxima búsqueda.';
     });
   }
 
@@ -1391,7 +1404,6 @@
     h += '<div class="card rl-planbox">' +
       '<div class="rl-plan-top"><div class="rl-plan-t">Hipótesis del plan</div>' +
       '<div class="rl-plan-btns">' +
-      (p.status === 'active' ? '<button class="btn btn-ghost btn-sm" data-act="pause"' + (state.busy ? ' disabled' : '') + ' title="Detiene el monitoreo; los detectores no corren hasta reactivarlo">Pausar</button>' : '') +
       '<button class="btn btn-ghost btn-sm" data-act="hub"' + (state.busy ? ' disabled' : '') + ' title="Vuelve a leer el Intelligence Hub y ajusta los detectores">Sincronizar con el Hub</button>' +
       '<button class="btn btn-ghost btn-sm" data-act="toggle-prompt" title="Vuelve a diseñar el plan desde cero con la IA">Rediseñar plan…</button>' +
       '</div></div>' +
@@ -1400,7 +1412,7 @@
       '<span>Países: ' + (countries.length ? countries.map(esc).join(', ') : 'según el contexto') + '</span>' +
       (p.generated_at ? '<span>Generado ' + esc(relTime(p.generated_at)) + '</span>' : '') +
       (p.hub_synced_at ? '<span>Hub sincronizado ' + esc(relTime(p.hub_synced_at)) + '</span>' : '<span>Sin datos del Hub todavía</span>') +
-      '<span class="rl-cost">Monitoreo: <span data-credit-cost="radar_detector_month" data-credit-pos="inside"></span></span>' +
+      '<span class="rl-cost">Cada búsqueda: <span data-credit-cost="radar_scan" data-credit-pos="inside"></span></span>' +
       '</div>' +
       planMaxCompaniesHtml() +
       (state.showPlanPrompt ? '<div class="rl-regen">' + promptBoxHtml() + '<div class="rl-hero-btns"><button class="btn btn-primary btn-sm" data-act="generate"' + (state.busy ? ' disabled' : '') + '>Regenerar plan con IA</button><span class="rl-cost"><span data-credit-cost="radar_plan" data-credit-pos="inside"></span></span><span class="rl-muted rl-xs">Reemplaza los detectores propuestos por la IA y el Hub; los que agregaste tú se conservan.</span></div></div>' : '') +
@@ -1450,7 +1462,7 @@
   // Un error de cuenta del proveedor de IA (sin saldo / clave rechazada) es de
   // la plataforma, no de los créditos del usuario: nunca mostrar el JSON crudo.
   const PROVIDER_DOWN_RE = /credit balance is too low|insufficient_quota|exceeded your current quota|proveedor de IA de la plataforma/i;
-  const PROVIDER_DOWN_MSG = 'El proveedor de IA de la plataforma no está disponible por ahora. No son tus créditos de Predictable: el detector se reintenta solo.';
+  const PROVIDER_DOWN_MSG = 'El proveedor de IA de la plataforma no está disponible por ahora. No son tus créditos de Predictable: vuelve a buscar más tarde.';
   function detError(msg) { return msg && PROVIDER_DOWN_RE.test(msg) ? PROVIDER_DOWN_MSG : msg; }
   function detNote(note) { return note && PROVIDER_DOWN_RE.test(note) ? 'error: proveedor de IA no disponible' : note; }
 
@@ -1461,10 +1473,10 @@
     const total = Number(stats.total_new) || 0;
     const statusLine = st === 'unavailable' ? '<span class="rl-st rl-st-bad">No disponible</span>'
       : st === 'no_credits' ? '<span class="rl-st rl-st-bad">Sin créditos</span>'
-      : st === 'error' ? '<span class="rl-st rl-st-bad">Error · reintenta en 1 h</span>'
+      : st === 'error' ? '<span class="rl-st rl-st-bad">Error · vuelve a buscar</span>'
       : st === 'running' ? '<span class="rl-st rl-st-run"><span class="rl-spin rl-spin-xs"></span> Corriendo</span>'
       : !d.enabled ? '<span class="rl-st">Apagado</span>'
-      : (d.next_run_at && new Date(d.next_run_at) > new Date() ? '<span class="rl-st">Próxima corrida ' + esc(nextTime(d.next_run_at)) + '</span>' : '<span class="rl-st">En cola</span>');
+      : (d.next_run_at ? '<span class="rl-st">En cola</span>' : '<span class="rl-st">Corre en tu próxima búsqueda</span>');
     return '<div class="card rl-det' + (!d.enabled ? ' is-off' : '') + (st === 'unavailable' ? ' is-unavail' : '') + '">' +
       '<div class="rl-det-top"><span class="rl-det-kind">' + kind.icon + ' ' + esc(kind.label) + '</span>' +
       '<span class="rl-origin">' + (d.origin === 'user' ? 'tuyo' : d.origin === 'hub' ? 'del Hub' : 'de la IA') + '</span>' +

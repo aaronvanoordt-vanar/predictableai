@@ -10,6 +10,8 @@
  *                               vinculadas de js/agency.js (#agency-spaces-shell).
  *   · Cuentas de Predictable  → js/platform-accounts.js (#accounts-shell). Solo
  *                               el equipo @vanarsi.com (el RPC lo revalida).
+ *   · Costos de IA            → js/ai-costs.js (#aicosts-shell). Solo el equipo:
+ *                               USD reales por función y por cuenta (llm_usage).
  *   · Agencia                 → ficha del directorio + acceso a tu cuenta
  *                               (js/agency.js, #agency-shell).
  *
@@ -28,6 +30,7 @@
     mine:     { label: 'Mis clientes', sub: 'Gestiona tus clientes: status, materiales, métricas de CRM y los créditos de cada espacio.' },
     accounts: { label: 'Cuentas de Predictable', sub: 'Todas las cuentas registradas: plan, créditos, consumo y renovación.' },
     agency:   { label: 'Agencia', sub: 'La ficha de tu agencia en el directorio y quién tiene acceso a tu cuenta.' },
+    aicosts:  { label: 'Costos de IA', sub: 'Lo que cuesta cada función con IA y cada cuenta, en dólares reales.' },
   };
 
   var access = null;
@@ -55,7 +58,7 @@
   function available() {
     var a = access || {};
     if (a.inside_workspace) return [];
-    if (isTeam()) return ['mine', 'accounts', 'agency'];
+    if (isTeam()) return ['mine', 'accounts', 'aicosts', 'agency'];
     if (a.can_open) return ['mine', 'agency'];
     return ['agency'];
   }
@@ -127,6 +130,8 @@
       if (global.Agency) global.Agency.show();
     } else if (current === 'accounts') {
       if (global.PlatformAccounts) global.PlatformAccounts.show();
+    } else if (current === 'aicosts') {
+      if (global.AICosts) global.AICosts.show();
     } else if (current === 'agency') {
       if (global.Agency) global.Agency.show();
     }

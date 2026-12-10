@@ -158,6 +158,36 @@ export const RADAR_MONTH_COST = {
 } as const;
 
 /**
+ * Radar a pedido (2026-12-08, decisión del dueño): los detectores ya no
+ * corren solos; cada clic en «Buscar empresas nuevas» corre una vuelta de
+ * cada detector encendido y cobra esto por detector, según lo que cuesta
+ * correrlo una vez (USD aproximados por vuelta, con el motor recomendado):
+ *   personas ~0 (Apollo sin créditos) · datos ~0,05–0,10 USD por cada 100
+ *   empresas (Apollo) · web ~0,10 USD (5 consultas con búsqueda) ·
+ *   Google Maps ~0,50 USD (hasta 15 consultas a Places).
+ * Con Starter (97 USD / 1.500 créditos) un crédito vale ~0,065 USD, así que
+ * cada vuelta deja margen. RADAR_MONTH_COST queda solo como referencia
+ * histórica (lo usan tests de otros módulos).
+ */
+export const RADAR_SCAN_COST = {
+  people: 1,
+  data: 3,
+  data_per_extra_100: 1,
+  web: 5,
+  presence: 10,
+} as const;
+
+/** Créditos de UNA vuelta de un detector (un clic en «Buscar empresas nuevas»). */
+export function radarScanCost(kind: string, maxCompanies?: number | null): number {
+  if (RADAR_PEOPLE_KINDS.has(kind)) return RADAR_SCAN_COST.people;
+  if (RADAR_WEB_KINDS.has(kind)) return RADAR_SCAN_COST.web;
+  if (RADAR_PRESENCE_KINDS.has(kind)) return RADAR_SCAN_COST.presence;
+  const n = Number(maxCompanies) || 300;
+  const extra = Math.max(0, Math.ceil((n - 300) / 100));
+  return RADAR_SCAN_COST.data + extra * RADAR_SCAN_COST.data_per_extra_100;
+}
+
+/**
  * Cadencia mínima por tipo (horas). Lo que cuesta un detector depende de
  * cuántas veces corre en 30 días; el precio de arriba asume estos pisos.
  */

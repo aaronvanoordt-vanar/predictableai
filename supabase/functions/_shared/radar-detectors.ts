@@ -214,7 +214,10 @@ async function tickNews(t: TickContext): Promise<TickResult> {
       engine: t.engine, system: isFootprint ? FOOTPRINT_SYSTEM : RESEARCH_SYSTEM, user: prompt, maxTokens: 2500,
       webSearch: 1, ...(isFootprint ? {} : { searchAfterDate: cutoffIso(windowDays) }), claudeWebSearchTool: "web_search_20260209",
       perplexityModel: "sonar",
-      timeoutMs: 95_000, retries: 1, logPrefix: "[radar-monitor]",
+      // Con Claude, Haiku: una sola búsqueda y una lista corta no necesitan
+      // Sonnet (antes 3× más caro por token; control de costos 2026-12-08).
+      claudeModel: "claude-haiku-4-5",
+      timeoutMs: 95_000, retries: 1, logPrefix: "[radar-monitor]", usageLabel: t.detector.kind,
     });
     let parsed: Json = { companies: [] };
     try { parsed = parseLlmJson(res.text); } catch { note = "respuesta ilegible, consulta omitida"; }

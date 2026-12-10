@@ -1,7 +1,7 @@
 // deno test --allow-read _shared/credit-costs.test.ts
 import { assertEquals } from "jsr:@std/assert@1";
 import {
-  apolloBillableCount, CALL_MINUTE_CREDITS, callCost, coachMeetingCost, CREDIT_COSTS, minCadenceHours, radarDetectorMonthCost, voiceCallCost, voiceMinutes,
+  apolloBillableCount, CALL_MINUTE_CREDITS, callCost, coachMeetingCost, CREDIT_COSTS, minCadenceHours, radarDetectorMonthCost, radarScanCost, voiceCallCost, voiceMinutes,
 } from "./credit-costs.ts";
 
 Deno.test("js/credit-costs.js es espejo del tarifario que cobran las edge functions", async () => {
@@ -18,7 +18,7 @@ Deno.test("js/credit-costs.js es espejo del tarifario que cobran las edge functi
     radar_run_demo: CREDIT_COSTS.radar_run_demo,
     radar_plan: CREDIT_COSTS.radar_plan,
     radar_detector_custom: CREDIT_COSTS.radar_detector_custom,
-    radar_detector_month: radarDetectorMonthCost("hiring", 300),
+    radar_scan: radarScanCost("news"),
     outreach_message: CREDIT_COSTS.outreach_step,
     outreach_full: CREDIT_COSTS.outreach_full,
     campaign_recommendation: CREDIT_COSTS.campaign_recommendation,
@@ -58,6 +58,17 @@ Deno.test("js/campaign-flow.js usa los mismos precios por mensaje IA y por lead"
   assertEquals(Number(li?.[1]), CREDIT_COSTS.linkedin_send);
   assertEquals(Number(ai?.[1]), CREDIT_COSTS.outreach_step);
   assertEquals(Number(lead?.[1]), CREDIT_COSTS.campaign_lead);
+});
+
+Deno.test("radarScanCost: una vuelta a pedido por tipo y alcance", () => {
+  assertEquals(radarScanCost("leadership"), 1);
+  assertEquals(radarScanCost("champion_moves"), 1);
+  assertEquals(radarScanCost("news"), 5);
+  assertEquals(radarScanCost("web_footprint"), 5);
+  assertEquals(radarScanCost("presence"), 10);
+  assertEquals(radarScanCost("hiring", 300), 3);
+  assertEquals(radarScanCost("funding", 1000), 10);
+  assertEquals(radarScanCost("public_registry"), 3);
 });
 
 Deno.test("radarDetectorMonthCost por tipo y alcance", () => {

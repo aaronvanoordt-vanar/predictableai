@@ -13,9 +13,10 @@
  *   Authorization: Bearer <SUPABASE_SERVICE_ROLE_KEY>
  *
  * This function fans out to generate-intel-hub for each user that needs refresh.
- * Only users whose plan includes the cadence are refreshed (PLAN_LIMITS in
+ * Only users whose PAID plan includes the cadence are refreshed (PLAN_LIMITS in
  * _shared/billing-plans.ts): free = none, Starter = weekly + monthly,
- * Growth = daily + weekly + monthly.
+ * Growth = daily + weekly + monthly. Unlimited accounts and client
+ * workspaces are skipped (paidOnly, 2026-12-08 cost control).
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.117.1";
@@ -119,7 +120,10 @@ Deno.serve(async (req: Request) => {
     // que solo corre para los planes que la incluyen (docs/PRICING.md):
     // Starter semanal + mensual, Growth también diario, gratis ninguna.
     const allIds = intakeUsers.map((r: { user_id: string }) => r.user_id);
-    const plans = await plansForUsers(supabase, allIds);
+    // Solo suscripciones pagadas (2026-12-08): una cuenta ilimitada o un
+    // espacio de cliente no recibe el Hub programado (corría todos los días a
+    // costa de la plataforma sin cobrar un crédito).
+    const plans = await plansForUsers(supabase, allIds, { paidOnly: true });
     const userIds = allIds.filter((id: string) =>
       PLAN_LIMITS[plans.get(id) ?? "free"].hub_cadences.includes(cadence)
     );

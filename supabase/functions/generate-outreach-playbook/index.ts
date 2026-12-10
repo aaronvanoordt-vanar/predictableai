@@ -330,8 +330,10 @@ Deno.serve(withLlmContext(async (req: Request) => {
         .filter((r: Row) => !(r.status === "generating" &&
           Date.now() - new Date(r.updated_at ?? 0).getTime() < STALE_GENERATING_MS))
         .map((r: Row) => r.user_id as string);
-      // El refresco automático es del plan pago (PLAN_LIMITS.playbook_sweep).
-      const plans = await plansForUsers(supa, userIds);
+      // El refresco automático es del plan pago (PLAN_LIMITS.playbook_sweep),
+      // y solo con suscripción pagada: no para cuentas ilimitadas ni espacios
+      // de cliente (control de costos 2026-12-08).
+      const plans = await plansForUsers(supa, userIds, { paidOnly: true });
       userIds = userIds.filter((uid) => PLAN_LIMITS[plans.get(uid) ?? "free"].playbook_sweep);
 
       const selfUrl = `${SUPABASE_URL}/functions/v1/generate-outreach-playbook`;

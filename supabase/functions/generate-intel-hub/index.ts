@@ -693,7 +693,7 @@ async function callAi(
   model: string,
   systemPrompt: string,
   userPrompt: string,
-  budget: { maxTokens: number; webSearch: number } = { maxTokens: 8192, webSearch: 5 },
+  budget: { maxTokens: number; webSearch: number; label?: string } = { maxTokens: 8192, webSearch: 3 },
 ): Promise<string> {
   const res = await callLLM({
     engine,
@@ -707,6 +707,7 @@ async function callAi(
     claudeModel: model,
     retryDelayMs: 10000,
     logPrefix: "[gen]",
+    usageLabel: budget.label,
   });
   return res.text;
 }
@@ -760,19 +761,24 @@ Search the web now and produce the JSON for this segment, tailored to THIS compa
   }
 
   // El análisis de mercado es el reporte más ancho: más búsquedas y más
-  // salida que un segmento del pulso.
+  // salida que un segmento del pulso. Control de costos (2026-12-08): cada
+  // búsqueda web suma miles de tokens de resultados que el modelo vuelve a
+  // leer en cada vuelta, así que el costo crece más que lineal con el número
+  // de búsquedas. Antes 5 por segmento y 8 en el análisis.
   const budget = section.key === "market_analysis"
-    ? { maxTokens: 12000, webSearch: 8 }
-    : { maxTokens: 8192, webSearch: 5 };
+    ? { maxTokens: 12000, webSearch: 5, label: section.key }
+    : { maxTokens: 8192, webSearch: 3, label: section.key };
   let parsed: GeneratedContent;
   try {
     parsed = extractJson(await callAi(engine, model, systemPrompt, userPrompt, budget));
   } catch (firstErr) {
     // A model turn that spends its whole token budget on web-search reasoning
     // and gets cut off before ever emitting JSON produces pure prose with no
-    // "{" at all — retry once before failing the section outright.
+    // "{" at all — retry once before failing the section outright, with half
+    // the searches so a failure never costs a full second run.
     console.warn(`[gen] ${section.key}: first attempt failed (${firstErr instanceof Error ? firstErr.message : firstErr}), retrying once`);
-    parsed = extractJson(await callAi(engine, model, systemPrompt, userPrompt, budget));
+    const retryBudget = { ...budget, webSearch: Math.max(1, Math.floor(budget.webSearch / 2)), label: section.key + ":retry" };
+    parsed = extractJson(await callAi(engine, model, systemPrompt, userPrompt, retryBudget));
   }
   // Generated with the v2 prompts — stamp the envelope version if the model
   // omitted it, so the frontend routes it to the segment renderer.

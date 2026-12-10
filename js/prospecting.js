@@ -309,6 +309,8 @@
     '#prospecting-shell .pros-apollo-dot { width:8px; height:8px; border-radius:50%; flex:none; background:var(--text3, #888); }',
     '#prospecting-shell .pros-apollo-bar[data-state="on"] .pros-apollo-dot { background:var(--green, #22c55e); }',
     '#prospecting-shell .pros-apollo-bar[data-state="off"] .pros-apollo-dot { background:var(--accent); }',
+    '#prospecting-shell .pros-apollo-bar[data-state="down"] { border-color:var(--red, #ef4444); background:color-mix(in srgb, var(--red, #ef4444) 10%, var(--surface2)); }',
+    '#prospecting-shell .pros-apollo-bar[data-state="down"] .pros-apollo-dot { background:var(--red, #ef4444); }',
     '#prospecting-shell .pros-apollo-txt { flex:1 1 260px; min-width:0; display:flex; flex-direction:column; gap:2px; font-size:13px; }',
     '#prospecting-shell .pros-apollo-txt span { color:var(--text2); font-size:12px; }',
     '#prospecting-shell .pros-apollo-acts { display:flex; gap:6px; flex-wrap:wrap; }',
@@ -1993,6 +1995,7 @@
     var bar = state.search && state.search.apolloBar;
     if (!bar) return;
     bar.innerHTML = '';
+    bar.setAttribute('role', 'status');
     var C = window.campaigns;
     var canConnect = !!(C && typeof C.connectApollo === 'function');
     var dot = h('span', { 'aria-hidden': 'true', class: 'pros-apollo-dot' });
@@ -2017,11 +2020,20 @@
       bar.setAttribute('data-state', 'on');
       act('Cambiar API key', 'btn-ghost', function () { return window.campaigns.connectApollo('have'); });
       act('Desconectar', 'btn-ghost', function () { return window.campaigns.disconnectApollo(); });
+    } else if (platformApolloDown()) {
+      // Emergencia (2026-12-09, pedido del dueño): sin esto la búsqueda y el
+      // enriquecimiento fallaban en silencio, fila por fila.
+      txt.appendChild(h('b', { text: 'Apollo no está disponible' }));
+      txt.appendChild(h('span', { text: 'Los datos integrados de Predictable no responden, así que buscar personas y enriquecer contactos no funciona ahora. Conecta tu propio Apollo para seguir, o avisa al equipo de Predictable.' }));
+      bar.setAttribute('data-state', 'down');
+      bar.setAttribute('role', 'alert');
+      act('Conectar Apollo', 'btn-primary', function () { return window.campaigns.connectApollo(); });
+      act('Volver a comprobar', 'btn-ghost', function () { return checkApollo(true, true).then(renderApolloBar); });
     } else {
       txt.appendChild(h('b', { text: 'Base de datos: datos integrados de Predictable' }));
-      txt.appendChild(h('span', { text: 'Personas, empresas, enriquecimiento y registros públicos vienen incluidos. Si prefieres, conecta tu Apollo para buscar y enriquecer con tus propios créditos.' }));
+      txt.appendChild(h('span', { text: 'Personas, empresas, enriquecimiento y registros públicos vienen incluidos: no necesitas conectar nada. Si prefieres, conecta tu Apollo para buscar y enriquecer con tus propios créditos.' }));
       bar.setAttribute('data-state', 'off');
-      act('Conectar Apollo', 'btn-primary', function () { return window.campaigns.connectApollo(); });
+      act('Usar mi Apollo', 'btn-ghost', function () { return window.campaigns.connectApollo(); });
     }
     bar.appendChild(dot);
     bar.appendChild(txt);
@@ -4725,9 +4737,62 @@
     return out.join(' ');
   }
 
+  // ── Apollo antes de enriquecer (2026-12-09, pedido del dueño) ────────────
+  // Toda cuenta enriquece con los datos integrados (la key de Apollo de
+  // Predictable) o con su propio Apollo. Si ninguno sirve, «Enriquecer» se
+  // frena ANTES de encolar con un aviso que no se puede pasar por alto.
+  function platformApolloDown() {
+    return !apollo.connected && !!apollo.platform && apollo.platform.ok === false;
+  }
+  // Promesa de true si se puede enriquecer. Ante la duda (no se pudo leer el
+  // estado, o Apollo no respondió la prueba) no se bloquea: el servidor
+  // vuelve a decirlo si falla (apollo_down).
+  function ensureApolloReady() {
+    return checkApollo(false).then(function () {
+      if (!platformApolloDown()) return true;
+      openApolloDownModal('unavailable');
+      return false;
+    }, function () { return true; });
+  }
+  function openApolloDownModal(kind) {
+    var own = kind === 'own_rejected';
+    var api = openModal({
+      title: own ? 'Apollo rechazó tu API key' : 'Apollo no está disponible',
+      bodyNode: h('div', null,
+        h('p', {
+          style: 'font-size:13px;color:var(--text2);margin:0 0 10px;line-height:1.55',
+          text: own
+            ? 'Tu cuenta de Apollo conectada ya no acepta la API key, así que no se puede enriquecer. Vuelve a conectarla para seguir.'
+            : 'Los datos integrados de Predictable (la conexión de Apollo que trae toda cuenta) no responden, así que no se puede enriquecer ni buscar personas en este momento. No se cobró ningún crédito.',
+        }),
+        own ? null : h('p', {
+          style: 'font-size:13px;color:var(--text2);margin:0;line-height:1.55',
+          text: 'Para seguir ahora, conecta tu propio Apollo (usa tus créditos de Apollo). Si no tienes, avisa al equipo de Predictable: es un problema de la plataforma, no de tu cuenta.',
+        })),
+      actions: [
+        { label: 'Cerrar', className: 'logout-btn logout-btn-cancel' },
+        {
+          label: own ? 'Cambiar API key' : 'Conectar Apollo',
+          className: 'btn btn-primary',
+          onClick: function () {
+            api.close();
+            if (!window.campaigns || typeof window.campaigns.connectApollo !== 'function') return toast('El módulo de canales no está cargado. Recarga la página.', 'warn');
+            return window.campaigns.connectApollo(own ? 'have' : undefined);
+          },
+        },
+      ],
+    });
+    renderApolloBar();
+    return api;
+  }
+
   function openEnrichModal() {
     var picked = selectedListMembers();
     if (!picked.length) return toast('Selecciona al menos un contacto.', 'warn');
+    return ensureApolloReady().then(function (ok) { if (ok) openEnrichModalReady(picked); });
+  }
+
+  function openEnrichModalReady(picked) {
     // Teléfono: los que ya tienen uno (o lo están buscando) no se vuelven a
     // cobrar. Email: solo los que no tienen y ya tienen teléfono (los demás
     // reciben el email en la misma búsqueda del teléfono).
@@ -4796,6 +4861,7 @@
                       updated: (a.updated || 0) + (b.updated || 0),
                       phonePending: (a.phonePending || 0) + (b.phonePending || 0),
                       failed: (a.failed || []).concat(b.failed || []),
+                      apollo_down: a.apollo_down || b.apollo_down || null,
                     });
                   });
                 });
@@ -4803,6 +4869,12 @@
               .then(function (res) {
                 res = res || {};
                 var failed = res.failed || [];
+                if (res.apollo_down) {
+                  // El servidor no pudo hablar con Apollo: se avisa en grande y se relee el estado.
+                  checkApollo(true, true).then(renderApolloBar, function () {});
+                  openApolloDownModal(res.apollo_down);
+                  return;
+                }
                 // En el servidor el aviso de fin lo da la cola (settleEnrichBaselines).
                 if (res.server) {
                   if (failed.length) toast(fmtNum(failed.length) + ' contacto' + (failed.length === 1 ? '' : 's') + ' sin datos suficientes para buscar en Apollo.', 'warn');
@@ -5424,7 +5496,7 @@
   // conectar nada. El estado de la cuenta propia de Apollo se sigue leyendo
   // en segundo plano (js/campaigns.js, una sola fuente) solo para lo que sí
   // la exige: la búsqueda de empresas y el canal de Email.
-  var apollo = { connected: null, detail: '', checking: null, error: null, pendingTab: null };
+  var apollo = { connected: null, detail: '', platform: null, checking: null, error: null, pendingTab: null };
   /** Abre la pestaña Canales (sin Apollo), con el canal elegido. */
   function openChannels(key) {
     if (!window.campaigns || typeof window.campaigns.openChannels !== 'function') return;
@@ -5441,15 +5513,16 @@
     ensureBuilt();
     switchTab('campanas');
   }
-  function checkApollo(force) {
+  function checkApollo(force, recheck) {
     if (!window.campaigns || typeof window.campaigns.apolloStatus !== 'function') {
       apollo.error = 'No se pudo cargar el módulo de canales. Recarga la página.';
       return Promise.resolve(false);
     }
-    if (apollo.checking && !force) return apollo.checking;
-    apollo.checking = window.campaigns.apolloStatus(force).then(function (r) {
+    if (apollo.checking && !force && !recheck) return apollo.checking;
+    apollo.checking = window.campaigns.apolloStatus(force, recheck).then(function (r) {
       apollo.connected = r && r.error ? null : !!(r && r.connected);
       apollo.detail = (r && r.detail) || '';
+      apollo.platform = (r && r.platform) || null;
       apollo.error = (r && r.error) || null;
       return !!apollo.connected;
     }, function (e) {

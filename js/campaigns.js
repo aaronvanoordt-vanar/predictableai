@@ -853,11 +853,11 @@
     guardSeen = now;
   }
 
-  async function loadStatus() {
+  async function loadStatus(recheckApollo) {
     // Buzones propios: falla suave (sin la función desplegada el canal sigue con Apollo).
     var mbxLoad = global.EmailMailboxes ? global.EmailMailboxes.load(true) : null;
     try {
-      var r = await edgeFetch(FN_CHANNEL, { action: 'status', payload: {} });
+      var r = await edgeFetch(FN_CHANNEL, { action: 'status', payload: recheckApollo ? { recheck_apollo: true } : {} });
       if (mbxLoad) await mbxLoad;
       state.status = r || {};
       state.watiRow = r && r.wati ? r.wati : null;
@@ -871,12 +871,16 @@
       state.liNative = !!(r && r.linkedin_native_available === true);
       state.apollo = r && r.apollo ? r.apollo : null;
       state.apolloOauth = !!(r && r.apollo_oauth_available === true);
+      // ¿Sirve la key de Apollo de Predictable (datos integrados)? null = el
+      // servidor todavía no lo informa (channel-connect anterior).
+      state.apolloPlatform = r && r.apollo_platform ? r.apollo_platform : null;
       state.statusError = null;
       notifyGuardOnConnect();
     } catch (e) {
       state.status = null;
       state.wati = null; state.watiRow = null; state.metaRow = null; state.metaSignup = null; state.dripify = null; state.unipile = null; state.unipileAccounts = []; state.apollo = null;
       state.apolloOauth = false;
+      state.apolloPlatform = null;
       state.statusError = errMsg(e);
     }
   }
@@ -3117,8 +3121,8 @@
   // Ya no bloquea la Prospección (2026-10-27): js/prospecting.js pinta en la
   // cabecera de Buscar el estado y el botón «Conectar Apollo», que abre este
   // asistente. Cada cambio de estado se avisa con 'predictable:apollo-status'.
-  async function apolloStatus(force) {
-    if (force || !state.status) await loadStatus();
+  async function apolloStatus(force, recheck) {
+    if (force || recheck || !state.status) await loadStatus(!!recheck);
     var es = apolloEmailState();
     var cfg = (state.apollo && state.apollo.config) || {};
     return {
@@ -3126,6 +3130,7 @@
       detail: es.state === 'connected' ? (es.detail || '') : '',
       name: cfg.name || '',
       connected_at: cfg.connected_at || null,
+      platform: state.apolloPlatform || null,
       error: state.status ? null : (state.statusError || 'No se pudo leer el estado de Apollo.'),
     };
   }

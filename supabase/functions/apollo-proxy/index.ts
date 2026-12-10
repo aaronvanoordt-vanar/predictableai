@@ -42,7 +42,7 @@
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.117.1";
-import { ApolloError, resolveApolloAuth } from "../_shared/apollo-auth.ts";
+import { ApolloError, forgetPlatformHealth, resolveApolloAuth } from "../_shared/apollo-auth.ts";
 import type { ApolloAuth } from "../_shared/apollo-auth.ts";
 import { apolloBillableCount, CREDIT_COSTS } from "../_shared/credit-costs.ts";
 import { refundCredits, reserveCredits, settleReservation } from "../_shared/credits.ts";
@@ -357,6 +357,17 @@ Deno.serve(async (req) => {
     }
   }
   if (admin) await settleReservation(admin, user.id, creditCost, charge, creditReason);
+
+  // Apollo rechazó la credencial (2026-12-09): antes se reenviaba el 401 tal
+  // cual y la app lo leía como «Sesión expirada» de Predictable, así que nadie
+  // se enteraba de que la key de Apollo había dejado de funcionar.
+  if (res.status === 401) {
+    if (auth.mode === "platform") {
+      forgetPlatformHealth();
+      return json({ error: "apollo_unavailable" }, 503, cors);
+    }
+    return json({ error: "apollo_key_rejected" }, 409, cors);
+  }
 
   return new Response(text, {
     status: res.status,

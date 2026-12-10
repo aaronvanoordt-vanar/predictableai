@@ -107,7 +107,7 @@
         // con "no tengo créditos en Apollo" cuando su Apollo sí tenía.
         msg = 'Se agotaron tus créditos de predictable.ai para usar la cuenta de Apollo compartida de la plataforma' +
           (body.cost != null && body.balance != null ? ' (necesitas ' + body.cost + ', tienes ' + body.balance + ')' : '') +
-          '. Esto no tiene relación con tu cuenta de Apollo — conecta la tuya en Campañas → canales → Email para dejar de depender de este saldo, o recarga créditos de predictable.ai.';
+          '. Esto no tiene relación con tu cuenta de Apollo — conecta la tuya en Buscar (Base de datos → Conectar Apollo) para dejar de depender de este saldo, o recarga créditos de predictable.ai.';
       } else if (fnName === 'apollo-proxy' && body?.error === 'trial_reveal_limit') {
         // Tope de la prueba gratis con la cuenta compartida (_shared/trial-limits.ts).
         msg = body.message || 'Llegaste al tope de la prueba gratis con la cuenta de Apollo compartida. Conecta tu Apollo o activa Starter.';
@@ -141,6 +141,10 @@
     // compartida de la beta: ese buzón es de otra cuenta, no del usuario.
     if (d === 'apollo_account_required')
       return 'Los emails salen de tu correo laboral: conéctalo en Canales → Email.';
+    if (d === 'apollo_unavailable')
+      return 'Apollo no está disponible ahora en Predictable, así que la búsqueda y el enriquecimiento no funcionan. Conecta tu propio Apollo en Buscar (Base de datos → Conectar Apollo) o avisa al equipo de Predictable.';
+    if (d === 'apollo_key_rejected')
+      return 'Apollo rechazó la API key de tu cuenta conectada' + apolloAccountLabel() + '. Vuelve a conectarla en Buscar (Base de datos → Cambiar API key).';
     if (d === 'apollo_account_required_companies')
       return 'Conecta tu cuenta de Apollo en Buscar (Base de datos → Conectar Apollo) para buscar empresas: cada página usa 1 crédito de tu Apollo.';
     if (status === 401) return 'Sesión expirada. Vuelve a iniciar sesión.';
@@ -1277,9 +1281,12 @@
     if (kickChain) return kickChain;
     kickChain = (async () => {
       let last = null;
+      let apolloDown = null;
       for (let i = 0; i < 30; i++) {
         try {
           last = await edgeFetch('enrich-list', {});
+          // Apollo no respondió en alguna vuelta: se avisa aunque la última no lo diga.
+          if (last && last.apollo_down) apolloDown = apolloDown || last.apollo_down;
         } catch (e) {
           // Solo el PRIMER fallo dice algo sobre si la función existe; uno
           // posterior (red, timeout) no: la cola sigue y la toma el cron.
@@ -1288,8 +1295,9 @@
           break;
         }
         if (!(last && last.batches > 0 && last.remaining > 0)) break;
+        if (apolloDown) break;
       }
-      return last;
+      return last ? Object.assign({}, last, { apollo_down: apolloDown }) : last;
     })();
     kickChain.then(() => { kickChain = null; }, () => { kickChain = null; });
     return kickChain;
@@ -1323,7 +1331,7 @@
     if (typeof onQueued === 'function') { try { onQueued(); } catch (_) {} }
     try {
       const r = await kickEnrichment();
-      return Object.assign({ server: true, updated: 0, failed: [] }, r ? { remaining: r.remaining } : {});
+      return Object.assign({ server: true, updated: 0, failed: [] }, r ? { remaining: r.remaining, apollo_down: r.apollo_down || null } : {});
     } catch (e) {
       // No desplegada: 404, o un fallo de red/CORS del gateway sin status.
       // Solo en la primera invocación (nada se procesó todavía): así el

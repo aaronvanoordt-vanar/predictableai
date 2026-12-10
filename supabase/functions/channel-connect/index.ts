@@ -662,7 +662,12 @@ Deno.serve(async (req) => {
 
   try {
     if (action === "status") {
-      const [w, m, d, a, li] = await Promise.all([loadAccount("wati"), loadAccount("meta"), loadAccount("dripify"), loadAccount("apollo"), linkedinRows()]);
+      const [w, m, d, a, li, apolloPlatform] = await Promise.all([
+        loadAccount("wati"), loadAccount("meta"), loadAccount("dripify"), loadAccount("apollo"), linkedinRows(),
+        // Los «datos integrados» de Buscar y el enriquecimiento usan esta key
+        // cuando el usuario no conectó su Apollo: la UI avisa si no sirve.
+        apollo.platformApolloHealth(payload?.recheck_apollo === true),
+      ]);
       return json({
         wati: publicRow(w),
         meta: publicRow(m),
@@ -674,6 +679,7 @@ Deno.serve(async (req) => {
         unipile_accounts: linkedinPayload(li).accounts,
         linkedin_max_accounts: liAccounts.maxAccounts(),
         apollo_oauth_available: apollo.oauthAvailable(),
+        apollo_platform: apolloPlatform,
         linkedin_native_available: !!unipile.unipileEnv() && !!(Deno.env.get("UNIPILE_WEBHOOK_SECRET") ?? "").trim(),
         linkedin_limits: LINKEDIN_LIMITS,
         linkedin_limits_max: LINKEDIN_LIMIT_CEILINGS,
