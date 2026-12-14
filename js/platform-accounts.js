@@ -10,8 +10,11 @@
  * Agencia («Todas las cuentas de Predictable»).
  *
  * Acciones por cuenta: entrar (Workspace.enterAccount, queda en el registro
- * que ve la empresa), ver los últimos movimientos de créditos y copiar el
- * correo. «Exportar CSV» baja el filtro actual completo (hasta 10.000 filas).
+ * que ve la empresa), sumar créditos (RPC platform_grant_credits, migración
+ * 20261214160000: créditos que no vencen, quedan como «platform_grant»), ver
+ * los últimos movimientos de créditos y copiar el correo. El mismo diálogo de
+ * sumar créditos lo abre «Mis clientes» en las empresas vinculadas
+ * (PlatformAccounts.openGrant). «Exportar CSV» baja el filtro actual completo (hasta 10.000 filas).
  */
 (function (global) {
   'use strict';
@@ -57,6 +60,7 @@
     unpaid: 'Impaga', incomplete: 'Incompleta', incomplete_expired: 'Vencida', paused: 'Pausada',
   };
   var PROVIDER = { email: 'Correo y contraseña', google: 'Google' };
+  var REASON_LABEL = { platform_grant: 'Créditos sumados por el equipo' };
 
   var state = {
     root: null,
@@ -204,7 +208,7 @@
     else if (!o.rows.length) inner = '<div class="ag-empty">Esta cuenta todavía no tiene movimientos de créditos.</div>';
     else inner = '<div style="font-size:11.5px;color:var(--ink-3);margin-bottom:6px">Últimos movimientos de créditos</div>' +
       '<table class="pa-act-t"><tbody>' + o.rows.map(function (m) {
-        return '<tr><td style="white-space:nowrap">' + esc(fmtWhen(m.created_at)) + '</td><td>' + esc(m.reason) + '</td>' +
+        return '<tr><td style="white-space:nowrap">' + esc(fmtWhen(m.created_at)) + '</td><td>' + esc(REASON_LABEL[m.reason] || m.reason) + '</td>' +
           '<td class="ag-num" style="color:' + (m.delta < 0 ? 'var(--ink)' : 'var(--green)') + '">' + (m.delta > 0 ? '+' : '') + esc(fmt(m.delta)) + '</td></tr>';
       }).join('') + '</tbody></table>';
     return '<tr class="pa-detail"><td colspan="7">' + inner + '</td></tr>';
@@ -230,6 +234,7 @@
         '<div class="pa-sub">Registro ' + esc(fmtDate(a.created_at)) + ' · ' + esc(PROVIDER[a.provider] || a.provider || '') + '</div></td>' +
       '<td><div class="ag-acts">' +
         '<button class="btn btn-ghost btn-sm" data-pa-detail="' + esc(a.user_id) + '" aria-expanded="' + opened + '">' + (opened ? 'Ocultar' : 'Movimientos') + '</button>' +
+        (a.unlimited ? '' : '<button class="btn btn-ghost btn-sm" data-pa-grant="' + esc(a.user_id) + '" title="Sumar créditos a esta cuenta">+ Créditos</button>') +
         '<button class="btn btn-ghost btn-sm" data-pa-copy="' + esc(a.email || '') + '" title="Copiar el correo">Copiar</button>' +
         (isTeam || !a.email_confirmed ? '' : '<button class="btn btn-primary btn-sm" data-pa-enter="' + esc(a.user_id) + '">Entrar →</button>') +
       '</div></td>' +
@@ -354,6 +359,17 @@
         loadActivity(id);
       });
     });
+    root.querySelectorAll('[data-pa-grant]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        var id = b.getAttribute('data-pa-grant');
+        var a = ((state.data && state.data.rows) || []).find(function (x) { return x.user_id === id; });
+        if (!a) return;
+        openGrant({ user_id: a.user_id, name: a.company || a.full_name || a.email, email: a.email, balance: a.balance }, function (res) {
+          a.balance = res.balance;
+          if (state.open[id]) loadActivity(id); else render();
+        });
+      });
+    });
     root.querySelectorAll('[data-pa-copy]').forEach(function (b) {
       b.addEventListener('click', function () {
         var email = b.getAttribute('data-pa-copy');
@@ -430,6 +446,108 @@
     btn.textContent = label;
   }
 
+  // ── Sumar créditos ─────────────────────────────────────────────────────
+  // Diálogo propio (montado en <body>): saldo actual, cantidad con atajos,
+  // nota opcional y el saldo resultante antes de confirmar. El servidor
+  // revalida que quien suma sea del equipo y que la cuenta no sea ilimitada.
+  var GRANT_PRESETS = [100, 500, 1000, 5000];
+  var GRANT_MAX = 1000000;
+  function el(tag, attrs, text) {
+    var n = document.createElement(tag);
+    Object.keys(attrs || {}).forEach(function (k) {
+      if (k === 'style') n.style.cssText = attrs[k]; else n.setAttribute(k, attrs[k]);
+    });
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function openGrant(target, onDone) {
+    if (!target || !target.user_id || !sb()) return;
+    var prev = document.getElementById('pa-grant-dlg');
+    if (prev) prev.remove();
+    var lastFocus = document.activeElement;
+    var balance = Number(target.balance || 0);
+
+    var overlay = el('div', { id: 'pa-grant-dlg', style: 'position:fixed;inset:0;z-index:10000;display:flex;align-items:center;justify-content:center;background:rgba(0,0,0,.45);padding:16px' });
+    var box = el('div', { role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': 'pa-grant-h', class: 'ag-card', style: 'width:100%;max-width:420px;background:var(--surface);border:1px solid var(--border);border-radius:16px;padding:20px;box-shadow:0 20px 60px rgba(0,0,0,.35)' });
+    box.appendChild(el('h3', { id: 'pa-grant-h', class: 'ag-h', style: 'margin:0 0 4px' }, 'Sumar créditos'));
+    box.appendChild(el('div', { style: 'font-weight:600' }, target.name || target.email || ''));
+    if (target.email && target.email !== target.name) box.appendChild(el('div', { class: 'pa-sub' }, target.email));
+    box.appendChild(el('div', { style: 'margin:12px 0 10px;font-size:13px' }, 'Saldo actual: ' + fmt(balance) + ' créditos'));
+
+    var presets = el('div', { style: 'display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px' });
+    var amount = el('input', { type: 'number', min: '1', max: String(GRANT_MAX), step: '1', class: 'ag-in', placeholder: 'Cantidad', 'aria-label': 'Créditos a sumar', style: 'width:100%' });
+    GRANT_PRESETS.forEach(function (n) {
+      var b = el('button', { type: 'button', class: 'btn btn-ghost btn-sm' }, '+' + fmt(n));
+      b.addEventListener('click', function () { amount.value = String(n); update(); amount.focus(); });
+      presets.appendChild(b);
+    });
+    box.appendChild(presets);
+    box.appendChild(amount);
+    var note = el('input', { type: 'text', maxlength: '300', class: 'ag-in', placeholder: 'Nota (opcional): motivo o acuerdo', 'aria-label': 'Nota', style: 'width:100%;margin-top:8px' });
+    box.appendChild(note);
+    var after = el('div', { class: 'pa-sub', style: 'margin-top:10px', 'aria-live': 'polite' }, '');
+    box.appendChild(after);
+    box.appendChild(el('div', { class: 'pa-sub', style: 'margin-top:4px' }, 'Son créditos que no vencen y quedan en los movimientos de la cuenta.'));
+    var err = el('div', { role: 'alert', style: 'color:var(--red);font-size:12.5px;margin-top:8px' }, '');
+    box.appendChild(err);
+    var acts = el('div', { class: 'ag-acts', style: 'justify-content:flex-end;margin-top:14px' });
+    var cancel = el('button', { type: 'button', class: 'btn btn-ghost btn-sm' }, 'Cancelar');
+    var ok = el('button', { type: 'button', class: 'btn btn-primary btn-sm', disabled: 'disabled' }, 'Sumar créditos');
+    acts.appendChild(cancel);
+    acts.appendChild(ok);
+    box.appendChild(acts);
+    overlay.appendChild(box);
+    document.body.appendChild(overlay);
+
+    function value() {
+      var v = Math.floor(Number(amount.value));
+      return isFinite(v) && v > 0 && v <= GRANT_MAX ? v : 0;
+    }
+    function update() {
+      var v = value();
+      ok.disabled = !v;
+      after.textContent = v ? 'Nuevo saldo: ' + fmt(balance + v) + ' créditos' : '';
+      err.textContent = '';
+    }
+    function close() {
+      overlay.remove();
+      document.removeEventListener('keydown', onKey);
+      if (lastFocus && lastFocus.focus) lastFocus.focus();
+    }
+    function onKey(ev) {
+      if (ev.key === 'Escape') close();
+      if (ev.key === 'Enter' && document.activeElement !== cancel && value()) submit();
+    }
+    async function submit() {
+      var v = value();
+      if (!v || ok.disabled) return;
+      ok.disabled = true;
+      ok.textContent = 'Sumando…';
+      var r = await sb().rpc('platform_grant_credits', { p_user_id: target.user_id, p_amount: v, p_note: note.value.trim() || null });
+      if (r.error) {
+        var m = r.error.message || '';
+        err.textContent = /unlimited/.test(m) ? 'Esta cuenta tiene créditos ilimitados.'
+          : /42501|autorizado/i.test(m) ? 'Solo el equipo de predictable.ai puede sumar créditos.'
+          : /invalid_amount/.test(m) ? 'La cantidad debe estar entre 1 y ' + fmt(GRANT_MAX) + '.'
+          : /PGRST202|Could not find the function/i.test(m) ? 'Falta aplicar la migración de créditos en la base.'
+          : 'No se pudieron sumar los créditos: ' + m;
+        ok.disabled = false;
+        ok.textContent = 'Sumar créditos';
+        return;
+      }
+      var res = r.data || {};
+      close();
+      toast('Se sumaron ' + fmt(v) + ' créditos. Nuevo saldo: ' + fmt(res.balance) + '.', 'success');
+      if (onDone) onDone({ granted: v, balance: Number(res.balance) });
+    }
+    amount.addEventListener('input', update);
+    cancel.addEventListener('click', close);
+    ok.addEventListener('click', submit);
+    overlay.addEventListener('click', function (ev) { if (ev.target === overlay) close(); });
+    document.addEventListener('keydown', onKey);
+    setTimeout(function () { amount.focus(); }, 30);
+  }
+
   // ── Entrada ────────────────────────────────────────────────────────────
   function show() {
     if (!global.currentUser) {
@@ -442,5 +560,5 @@
     load();
   }
 
-  global.PlatformAccounts = { show: show };
+  global.PlatformAccounts = { show: show, openGrant: openGrant };
 })(window);

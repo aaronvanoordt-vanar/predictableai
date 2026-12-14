@@ -625,6 +625,24 @@
     '</div>';
   }
 
+  // Saldo de la cuenta propia de una empresa vinculada (solo activas).
+  function linkedCreditLine(l) {
+    if (l.status !== 'active') return '';
+    if (l.unlimited) return '<div class="cl-card-credit"><span>Créditos ilimitados</span></div>';
+    if (l.balance == null) return '';
+    var low = Number(l.balance) < 100;
+    return '<div class="cl-card-credit"><span>' + esc(fmtN(l.balance) + ' créditos') + '</span>' +
+      (Number(l.plan_balance) > 0 ? '<span>' + esc(fmtN(l.plan_balance) + ' del plan') + '</span>' : '') +
+      (low ? '<span class="cl-chip cl-st-amber">Saldo bajo</span>' : '') + '</div>';
+  }
+  // Sumar créditos a una cuenta = solo el equipo de predictable.ai (el
+  // servidor lo revalida en platform_grant_credits).
+  function isTeamUser() {
+    var u = window.currentUser;
+    var acc = agencyData().access || {};
+    return !!(u && /@vanarsi\.com$/i.test(u.email || '') && !acc.inside_workspace && window.PlatformAccounts && window.PlatformAccounts.openGrant);
+  }
+
   var LINK_LABEL = { pending: ['Invitación pendiente', 'cl-st-amber'], active: ['Cuenta vinculada', 'cl-st-green'], declined: ['Rechazó la invitación', 'cl-st-gray'] };
   function linkedCard(l) {
     var st = LINK_LABEL[l.status] || [l.status, 'cl-st-gray'];
@@ -632,6 +650,9 @@
     var logo = state.linkLogos[l.id] || {};
     var acts = '';
     if (l.status === 'active') acts += '<button type="button" class="cl-card-enter" data-link-enter="' + esc(l.id) + '">Entrar a su cuenta →</button>';
+    if (l.status === 'active' && l.member_user_id && !l.unlimited && l.balance != null && isTeamUser()) {
+      acts += '<button type="button" class="cl-card-sec" data-link-grant="' + esc(l.id) + '" title="Sumar créditos a la cuenta de esta empresa">+ Créditos</button>';
+    }
     if (l.status === 'active' || l.status === 'pending') {
       acts += '<button type="button" class="cl-card-sec" data-link-revoke="' + esc(l.id) + '" data-active="' + (l.status === 'active' ? '1' : '') + '">' +
         (l.status === 'active' ? 'Desvincular' : 'Cancelar invitación') + '</button>';
@@ -645,6 +666,7 @@
         '<div class="cl-card-name">' + esc(name) + '</div>' +
         '<div class="cl-card-meta"><span class="cl-chip ' + st[1] + '">' + esc(st[0]) + '</span></div>' +
         '<div class="cl-card-credit"><span>' + esc(l.invited_email || '') + '</span></div>' +
+        linkedCreditLine(l) +
         '<div class="cl-card-acts">' + acts + '</div>' +
       '</div></div>';
   }
@@ -731,6 +753,18 @@
     });
     state.body.querySelectorAll('[data-link-enter]').forEach(function (btn) {
       btn.addEventListener('click', function () { window.Agency.enterLinked(btn, btn.getAttribute('data-link-enter')); });
+    });
+    state.body.querySelectorAll('[data-link-grant]').forEach(function (btn) {
+      btn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var id = btn.getAttribute('data-link-grant');
+        var l = (agencyData().linked || []).find(function (x) { return x.id === id; });
+        if (!l) return;
+        window.PlatformAccounts.openGrant({ user_id: l.member_user_id, name: l.member_name || l.label || l.invited_email, email: l.invited_email, balance: l.balance }, function (res) {
+          l.balance = res.balance;
+          if (state.view === 'grid') renderGrid();
+        });
+      });
     });
     state.body.querySelectorAll('[data-link-revoke]').forEach(function (btn) {
       btn.addEventListener('click', function () { window.Agency.revokeLink(btn, btn.getAttribute('data-link-revoke'), btn.getAttribute('data-active') === '1'); });
