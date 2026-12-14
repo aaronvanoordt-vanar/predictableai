@@ -40,7 +40,7 @@ export const OTHER_CATEGORY = { key: "other", label: "Otros" };
 /** Movimientos que no son consumo aunque resten (repartos, vencimientos, ajustes). */
 export const NON_USAGE_REASONS = [
   "agency_assign_in", "agency_assign_out", "agency_withdraw_in", "agency_withdraw_out",
-  "workspace_trial_void", "plan_expire", "plan_grant", "launch_reset", "trial_grant", "topup",
+  "workspace_trial_void", "plan_expire", "plan_grant", "launch_reset", "trial_grant", "topup", "platform_grant",
 ];
 
 /** `enrich_email_refund` → `enrich_email`; `intel_hub_refund` → `intel_hub`. */

@@ -53,7 +53,7 @@
     { key: 'calls', label: 'Llamadas', prefixes: ['call_minutes'] },
   ];
   var OTHER_CATEGORY = { key: 'other', label: 'Otros' };
-  var NON_USAGE_REASONS = ['agency_assign_in', 'agency_assign_out', 'agency_withdraw_in', 'agency_withdraw_out', 'workspace_trial_void', 'plan_expire', 'plan_grant', 'launch_reset', 'trial_grant', 'topup'];
+  var NON_USAGE_REASONS = ['agency_assign_in', 'agency_assign_out', 'agency_withdraw_in', 'agency_withdraw_out', 'workspace_trial_void', 'plan_expire', 'plan_grant', 'launch_reset', 'trial_grant', 'topup', 'platform_grant'];
 
   function baseReason(r) { return String(r || '').replace(/_refund$/, ''); }
   function usageCategory(reason) {
@@ -162,9 +162,21 @@
     state.log = r.error ? [] : (r.data || []);
   }
 
+  // El saldo de cada empresa vinculada activa (agency_linked_balances,
+  // migración 20261214160000). Falla suave: sin la migración no hay saldo.
   async function loadLinked() {
-    var r = await sb().rpc('agency_linked_list');
-    state.linked = r.error ? [] : (r.data || []);
+    var res = await Promise.all([sb().rpc('agency_linked_list'), sb().rpc('agency_linked_balances')]);
+    state.linked = res[0].error ? [] : (res[0].data || []);
+    if (res[1].error) return;
+    var by = {};
+    (res[1].data || []).forEach(function (b) { by[b.link_id] = b; });
+    state.linked.forEach(function (l) {
+      var b = by[l.id];
+      if (!b) return;
+      l.unlimited = !!b.unlimited;
+      l.balance = b.balance;
+      l.plan_balance = b.plan_balance;
+    });
   }
   async function loadInvites() {
     var r = await sb().rpc('my_agency_invites');
