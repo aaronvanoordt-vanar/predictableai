@@ -999,18 +999,25 @@
   }
 
   /** Guarda el borrador que devuelve el builder. Devuelve el id de la campaña. */
-  async function saveCampaign(draft) {
+  /**
+   * Guarda la campaña. Con `opts.asDraft` (campaña nueva o que sigue en
+   * borrador, guardada a medias desde el asistente) solo exige el nombre: la
+   * cadencia puede estar incompleta, porque un borrador no envía nada y
+   * activarlo vuelve a validarla (`cmp-status`).
+   */
+  async function saveCampaign(draft, opts) {
     var uid = await getUid();
     var L = flowLib();
+    var asDraft = !!(opts && opts.asDraft) && (!draft.id || draft.status === 'draft');
     var name = String(draft.name || '').trim();
     if (!name) throw new Error('Escribe un nombre para la campaña.');
     var v = L.validate(draft.flow);
-    if (!v.ok) throw new Error(v.errors[0].message);
+    if (!v.ok && !asDraft) throw new Error(v.errors[0].message);
     var flow = L.normalize(draft.flow);
     var sender = Object.assign({}, draft.sender || {});
     var hasEmailStep = L.actions(flow).some(function (a) { return a.channel === 'email'; });
     // Los emails salen solo de los buzones propios (2026-11-23).
-    if (hasEmailStep && !(global.EmailMailboxes && global.EmailMailboxes.connected().length)) throw new Error('La cadencia tiene emails: conecta tu correo laboral en Canales → Email.');
+    if (!asDraft && hasEmailStep && !(global.EmailMailboxes && global.EmailMailboxes.connected().length)) throw new Error('La cadencia tiene emails: conecta tu correo laboral en Canales → Email.');
     if (pdSafe().saveSenderInfo) pdSafe().saveSenderInfo({ name: sender.name, role: sender.role, company: sender.company });
     var row = {
       user_id: uid,
@@ -4009,11 +4016,13 @@
     state.builderHost = null;
   }
   async function onBuilderSave(draft, info) {
-    var id = await saveCampaign(draft);
+    var asDraft = !!(info && info.asDraft);
+    var id = await saveCampaign(draft, { asDraft: asDraft });
     var isNew = !draft.id;
     await loadCampaigns();
     var c = findCampaign(id);
-    var msg = isNew ? 'Campaña guardada como borrador.' : 'Campaña guardada.';
+    var msg = isNew || asDraft ? 'Campaña guardada como borrador.' : 'Campaña guardada.';
+    if (asDraft && !flowLib().validate(draft.flow).ok) msg += ' Le faltan pasos por completar: termínala con «Editar» antes de lanzarla.';
     if (info && info.launch && c) {
       var members = info.members || [];
       var enrolled = await sb().from('campaign_enrollments').select('member_id').eq('campaign_id', id);
@@ -5588,6 +5597,9 @@
       var c1 = findCampaign(state.activeId);
       if (!c1) return;
       if (status === 'active') {
+        // Un borrador guardado a medias no se activa hasta completar la cadencia.
+        var vA = flowLib().validate(c1.flow);
+        if (!vA.ok) { toast('La cadencia está incompleta: ' + vA.errors[0].message + ' Termínala con «Editar» antes de activarla.', 'warn'); return; }
         var missing = campaignChannels(c1).filter(function (k) { return !channelConnected(k); });
         if (missing.length) toast('Conecta ' + joinAnd(missing.map(function (k) { return CH[k].label; })) + ' para que esos pasos salgan.', 'warn');
       }
