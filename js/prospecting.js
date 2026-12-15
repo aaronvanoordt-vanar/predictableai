@@ -733,13 +733,25 @@
   }
 
   // ══ TAB 1: BÚSQUEDA — filter state ══════════════════════════════════════
+  // «Todas mis listas» cuenta como una exclusión (no sabemos cuántas listas
+  // hay sin consultarlas); si está activa, las listas sueltas no se suman.
   function excludedListCount(fl) {
-    return ((fl && fl.exclude_list_ids) || []).length + ((fl && fl.exclude_apollo_list_ids) || []).length;
+    var own = fl && fl.exclude_all_lists ? 1 : ((fl && fl.exclude_list_ids) || []).length;
+    return own + ((fl && fl.exclude_apollo_list_ids) || []).length;
+  }
+
+  function excludedLabel(fl) {
+    if (fl && fl.exclude_all_lists) return 'excluye tus listas';
+    var n = excludedListCount(fl);
+    return n ? 'excluye ' + n + (n === 1 ? ' lista' : ' listas') : '';
   }
 
   function defaultFilters() {
     return {
-      // Excluir listas (personas ya guardadas — no repetir contacto)
+      // Excluir listas (personas ya guardadas — no repetir contacto).
+      // Por defecto se excluyen TODAS las listas del usuario: una búsqueda
+      // nueva no vuelve a mostrar a quien ya guardó.
+      exclude_all_lists: true,
       exclude_list_ids: [],
       // Listas de Apollo a excluir (solo cuentas habilitadas en apollo-proxy)
       exclude_apollo_list_ids: [],
@@ -1255,11 +1267,11 @@
         }
         rows.forEach(function (row) {
           var isActive = String(row.id) === getActiveSavedId();
-          var nEx = excludedListCount(row.filters);
+          var exLbl = excludedLabel(Object.assign(defaultFilters(), row.filters || {}));
           var loadBtn = h('button', {
             type: 'button', class: 'btn btn-ghost btn-sm',
             style: 'flex:1;justify-content:flex-start' + (isActive ? ';font-weight:700;color:var(--accent)' : ''),
-            text: row.name + (nEx ? ' · excluye ' + nEx + (nEx === 1 ? ' lista' : ' listas') : ''),
+            text: row.name + (exLbl ? ' · ' + exLbl : ''),
             title: isActive ? 'Búsqueda cargada' : 'Cargar esta búsqueda',
           });
           loadBtn.addEventListener('click', guarded(function () {
@@ -1327,14 +1339,28 @@
 
     // 1. Excluir listas — no volver a mostrar a quien ya está guardado
     section('Excluir listas', excludedListCount, function (body) {
-      body.appendChild(lbl('No mostrar personas ya guardadas en'));
+      body.appendChild(boundCheckbox('Todas mis listas', {
+        get: function () { return f().exclude_all_lists; },
+        set: function (v) { f().exclude_all_lists = !!v; },
+        onChange: function () { syncAllLists(); changed(); reapplyExclusions(); },
+      }));
+      var pickWrap = h('div', { style: 'margin-top:10px' });
+      body.appendChild(pickWrap);
+      pickWrap.appendChild(lbl('O solo las listas que elijas'));
       var chipsHost = h('div', null);
+      function syncAllLists() {
+        var on = !!f().exclude_all_lists;
+        pickWrap.style.opacity = on ? '.45' : '';
+        pickWrap.style.pointerEvents = on ? 'none' : '';
+        pickWrap.setAttribute('aria-disabled', on ? 'true' : 'false');
+      }
+      syncAllLists();
       if (window.Skeleton) chipsHost.innerHTML = window.Skeleton.listRows(2, { avatar: false });
       else chipsHost.appendChild(h('div', { style: 'font-size:12px;color:var(--text3)', text: 'Cargando…' }));
-      body.appendChild(chipsHost);
+      pickWrap.appendChild(chipsHost);
       body.appendChild(h('div', {
         style: 'font-size:11.5px;color:var(--text3);margin-top:6px;line-height:1.4',
-        text: 'Oculta de los resultados a quienes ya están en las listas seleccionadas, para no volver a contactarlos.',
+        text: 'Oculta de los resultados a quienes ya guardaste (por persona de Apollo o perfil de LinkedIn), para no volver a contactarlos.',
       }));
       function renderChips(lists) {
         chipsHost.innerHTML = '';
@@ -1410,7 +1436,7 @@
           if (l && (f().exclude_apollo_list_ids || []).length) reapplyExclusions();
         }).catch(showApolloError);
       }
-    }, false, ['exclude_list_ids', 'exclude_apollo_list_ids']);
+    }, false, ['exclude_all_lists', 'exclude_list_ids', 'exclude_apollo_list_ids']);
 
     // 2. Cargos
     section('Cargos', function (x) { return x.person_titles.length + x.person_seniorities.length; }, function (body) {
@@ -1709,7 +1735,7 @@
 
   function clearSection(title, keys) {
     var defaults = defaultFilters();
-    var hadExclusions = keys.indexOf('exclude_list_ids') !== -1 || keys.indexOf('exclude_apollo_list_ids') !== -1;
+    var hadExclusions = keys.indexOf('exclude_all_lists') !== -1 || keys.indexOf('exclude_list_ids') !== -1 || keys.indexOf('exclude_apollo_list_ids') !== -1;
     keys.forEach(function (k) { state.search.filters[k] = defaults[k]; });
     persistFilters();
     if (state.search.panelHost) {
@@ -1772,7 +1798,12 @@
   // Vuelca el payload recomendado (validado contra los enums de Apollo)
   // sobre el estado de filtros y reconstruye el panel.
   function applyRecommendedFilters(p) {
+    var keep = state.search.filters || defaultFilters();
     var f = defaultFilters();
+    // Las listas excluidas son del usuario, no del ICP: se conservan.
+    f.exclude_all_lists = keep.exclude_all_lists !== false;
+    f.exclude_list_ids = (keep.exclude_list_ids || []).slice();
+    f.exclude_apollo_list_ids = (keep.exclude_apollo_list_ids || []).slice();
     var E = enums();
     function arr(v) { return Array.isArray(v) ? v.filter(function (x) { return typeof x === 'string' && x.trim(); }) : []; }
     function allowed(list, values) {
@@ -2048,6 +2079,7 @@
     setSearchMode('people');
     var keep = state.search.filters || defaultFilters();
     var f = defaultFilters();
+    f.exclude_all_lists = keep.exclude_all_lists !== false;
     f.exclude_list_ids = (keep.exclude_list_ids || []).slice();
     f.exclude_apollo_list_ids = (keep.exclude_apollo_list_ids || []).slice();
     Object.keys(filters || {}).forEach(function (k) { if (k in f) f[k] = filters[k]; });
@@ -2209,6 +2241,10 @@
   function isExcludedRow(row) {
     var ex = state.search.excluded;
     if (!ex || !row) return false;
+    if (ex.linkedinUrls && ex.linkedinUrls.size && row.linkedin_url) {
+      var li = pd().normLinkedin ? pd().normLinkedin(row.linkedin_url) : '';
+      if (li && ex.linkedinUrls.has(li)) return true;
+    }
     if (row._saved) {
       return !!((row.id && ex.contactIds.has(row.id)) || (row.person_id && ex.personIds.has(row.person_id)));
     }
@@ -2226,12 +2262,13 @@
   // Supabase. Best-effort: si falla, se muestra sin filtrar en vez de romper.
   function refreshExcludedIds() {
     var s = state.search;
-    var ids = (s.filters.exclude_list_ids || []).slice();
+    var allOwn = !!s.filters.exclude_all_lists;
+    var ids = allOwn ? [] : (s.filters.exclude_list_ids || []).slice();
     // Las listas de Apollo solo cuentan cuando la cuenta las tiene habilitadas
     // (apolloLabels = null en las demás) y ya se cargaron.
     var apolloIds = s.apolloLabels ? (s.filters.exclude_apollo_list_ids || []).slice() : [];
-    if (!ids.length && !apolloIds.length) { s.excluded = null; return Promise.resolve(null); }
-    var sig = ids.slice().sort().join(',') + '|' + apolloIds.slice().sort().join(',');
+    if (!allOwn && !ids.length && !apolloIds.length) { s.excluded = null; return Promise.resolve(null); }
+    var sig = (allOwn ? '*' : ids.slice().sort().join(',')) + '|' + apolloIds.slice().sort().join(',');
     if (s._excludeCache && s._excludeCache.sig === sig) {
       s.excluded = s._excludeCache.data;
       return Promise.resolve(s.excluded);
@@ -2245,8 +2282,9 @@
           s._apolloExcludeCache = { sig: apolloSig, data: d };
           return d;
         });
-    var ownP = ids.length ? Promise.resolve(pd().fetchListMemberIds(ids))
-      : Promise.resolve({ personIds: new Set(), contactIds: new Set(), total: 0 });
+    var ownP = allOwn ? Promise.resolve(pd().fetchListMemberIds('all'))
+      : ids.length ? Promise.resolve(pd().fetchListMemberIds(ids))
+      : Promise.resolve({ personIds: new Set(), contactIds: new Set(), linkedinUrls: new Set(), total: 0 });
     return Promise.all([ownP, apolloP]).then(function (both) {
       var data = both[0];
       var ap = both[1];
@@ -2504,7 +2542,9 @@
     var excludedTotal = s.excluded && s.excluded.total > 0 ? s.excluded.total : 0;
     if (excludedTotal > 0 || hidden > 0) {
       html += '<div style="font-size:12px;color:var(--text3);margin-top:6px">' +
-        '🚫 ' + esc(fmtNum(Math.max(excludedTotal, hidden))) + ' persona(s) excluidas por estar en las listas excluidas' +
+        (s.filters.exclude_all_lists
+          ? '🚫 Tus listas tienen ' + esc(fmtNum(excludedTotal)) + ' persona(s) guardadas: no se vuelven a mostrar'
+          : '🚫 ' + esc(fmtNum(Math.max(excludedTotal, hidden))) + ' persona(s) excluidas por estar en las listas excluidas') +
         (hidden > 0 ? ' · ' + esc(fmtNum(hidden)) + ' ocultas en los resultados cargados' : '') + '.</div>';
     }
 
@@ -2701,7 +2741,7 @@
           // Si la lista recién alimentada está entre las excluidas, esa gente
           // debe desaparecer de los resultados ya visibles (y la página
           // rellenarse) sin tener que volver a buscar.
-          if ((state.search.filters.exclude_list_ids || []).length) reapplyExclusions();
+          if (state.search.filters.exclude_all_lists || (state.search.filters.exclude_list_ids || []).length) reapplyExclusions();
           else renderResults();
           // Señal para el tour de onboarding (paso "primera lista")
           if (res.added) { try { document.dispatchEvent(new CustomEvent('prospecting:list-saved')); } catch (_) {} }
@@ -2751,7 +2791,9 @@
     // marcarlas la próxima vez.
     var active = activeSavedSearch();
     var nEx = excludedListCount(state.search.filters);
-    var exNote = nEx
+    var exNote = state.search.filters.exclude_all_lists
+      ? 'Se guarda excluyendo todas tus listas: al cargarla, quien ya guardaste no aparece.'
+      : nEx
       ? 'Se guarda con ' + nEx + (nEx === 1 ? ' lista excluida' : ' listas excluidas') + ': al cargarla, esas personas ya no aparecen.'
       : '';
     var modeUpdate = h('input', { type: 'radio', name: 'pros-save-mode', value: 'update' });

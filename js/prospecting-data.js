@@ -396,19 +396,22 @@
   // Apollo person/contact IDs ya guardados en las listas indicadas — se usa
   // para excluir de la búsqueda a personas ya trabajadas antes (no volver a
   // contactar a quien ya está en una lista).
+  // listIds = 'all' lee todas las listas del usuario (RLS por dueño): es el
+  // filtro por defecto «Todas mis listas» de Buscar.
   async function fetchListMemberIds(listIds) {
-    const ids = (listIds || []).filter(Boolean);
-    if (!ids.length) return { personIds: new Set(), contactIds: new Set(), total: 0 };
+    const all = listIds === 'all';
+    const ids = all ? [] : (listIds || []).filter(Boolean);
+    const empty = { personIds: new Set(), contactIds: new Set(), linkedinUrls: new Set(), total: 0 };
+    if (!all && !ids.length) return empty;
     // PostgREST corta en 1.000 filas por consulta: se pagina para no subcontar.
     const PAGE = 1000;
     let data = [];
     for (let from = 0; ; from += PAGE) {
-      const { data: chunk, error } = await sb()
+      let q = sb()
         .from('prospect_list_members')
-        .select('apollo_person_id, apollo_contact_id')
-        .in('list_id', ids)
-        .order('id')
-        .range(from, from + PAGE - 1);
+        .select('apollo_person_id, apollo_contact_id, linkedin_url');
+      if (!all) q = q.in('list_id', ids);
+      const { data: chunk, error } = await q.order('id').range(from, from + PAGE - 1);
       if (error) throw new Error('No se pudieron leer las listas a excluir: ' + error.message);
       data = data.concat(chunk || []);
       if (!chunk || chunk.length < PAGE) break;
@@ -416,12 +419,19 @@
     // total = personas distintas guardadas en las listas excluidas (una persona
     // en dos listas cuenta una vez).
     const distinct = new Set();
-    data.forEach((r, i) => distinct.add(r.apollo_person_id || r.apollo_contact_id || 'row' + i));
+    data.forEach((r, i) => distinct.add(r.apollo_person_id || r.apollo_contact_id || normLinkedin(r.linkedin_url) || 'row' + i));
     return {
       personIds: new Set(data.map((r) => r.apollo_person_id).filter(Boolean)),
       contactIds: new Set(data.map((r) => r.apollo_contact_id).filter(Boolean)),
+      linkedinUrls: new Set(data.map((r) => normLinkedin(r.linkedin_url)).filter(Boolean)),
       total: distinct.size,
     };
+  }
+
+  // linkedin.com/in/<slug> sin protocolo, www, parámetros ni barra final.
+  function normLinkedin(url) {
+    const m = String(url || '').toLowerCase().match(/linkedin\.com\/in\/([^/?#\s]+)/);
+    return m ? m[1] : '';
   }
 
   // ── Listas de Apollo para excluir (solo cuentas habilitadas) ──
@@ -2153,6 +2163,7 @@
     deleteList,
     renameList,
     fetchListMemberIds,
+    normLinkedin,
     fetchApolloLists,
     fetchApolloListMemberIds,
     fetchSavedSearches,
