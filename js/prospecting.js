@@ -2504,27 +2504,49 @@
     s.pageRows = rows;
     s.rowsByKey = new Map(rows.map(function (r) { return [r._key, r]; }));
 
-    // El total es el que reporta Apollo para la búsqueda (pagination.total_entries).
-    // Antes se le restaban las exclusiones detectadas en el buffer local (≤ 1.000
-    // filas) a un total global de hasta 50.000: un número sin sentido. Las
-    // ocultas se informan aparte, debajo. Si Apollo no reporta total, lo visible
-    // es un piso honesto, no el total.
+    // Sin exclusiones, el total es el que reporta Apollo (pagination.total_entries);
+    // si Apollo no lo reporta, lo visible es un piso honesto. No se le resta el
+    // total global de las listas (personas que quizá ni salen en esta búsqueda):
+    // se usa solo lo que ya se revisó del buffer.
     var totalKnown = s.apolloTotal > 0;
-    var total = totalKnown ? Math.max(vis.length, s.apolloTotal) : vis.length;
+    var bufLen = (s.buf || []).length;
+    // Con exclusiones, lo que importa es cuántas personas NUEVAS hay (las que
+    // no están en tus listas), no el total bruto de Apollo. Es exacto cuando ya
+    // se revisaron todos los resultados; si no, se estima con la proporción de
+    // ocultas en lo ya revisado y se dice que es un estimado.
+    var excluding = hidden > 0;
+    var allChecked = s.apolloDone || (totalKnown && bufLen >= s.apolloTotal);
+    var newExact = excluding && allChecked;
+    var newEstimate = excluding && !allChecked && totalKnown && bufLen > 0;
+    var total;
+    if (newExact) total = vis.length;
+    else if (newEstimate) total = Math.max(vis.length, Math.round(s.apolloTotal * vis.length / bufLen));
+    else total = totalKnown ? Math.max(vis.length, s.apolloTotal) : vis.length;
     // El total de páginas es exacto cuando Apollo reporta el total o cuando ya
-    // trajimos todo; si no, es un piso y se marca con "+".
-    var pagesKnown = totalKnown || s.apolloDone;
+    // trajimos todo; si no, es un piso y se marca con "+" (o "≈" si es estimado).
+    var pagesKnown = newEstimate ? false : (totalKnown || s.apolloDone);
     var totalPages = Math.max(1, pageNum, Math.ceil(total / perPage));
-    var totalPagesLabel = pagesKnown ? fmtNum(totalPages) : fmtNum(totalPages) + '+';
+    var totalPagesLabel = pagesKnown ? fmtNum(totalPages) : newEstimate ? '≈' + fmtNum(totalPages) : fmtNum(totalPages) + '+';
     var hasNextPage = vis.length > pageNum * perPage || !s.apolloDone;
     var partial = s.apolloPartial;
 
+    var headLine;
+    if (newExact) {
+      headLine = '<b style="color:var(--text)">' + esc(fmtNum(total)) + '</b> personas nuevas' +
+        ' <span style="color:var(--text3)">· ' + esc(fmtNum(hidden)) + ' ya están en tus listas</span>';
+    } else if (newEstimate) {
+      headLine = '<b style="color:var(--text)">≈' + esc(fmtNum(total)) + '</b> personas nuevas' +
+        ' <span style="color:var(--text3)">· de ' + esc(fmtNum(s.apolloTotal)) + ' en Apollo; estimado con las ' +
+        esc(fmtNum(bufLen)) + ' revisadas, ' + esc(fmtNum(hidden)) + ' ya están en tus listas</span>';
+    } else {
+      headLine = '<b style="color:var(--text)">' + (!totalKnown && rows.length ? '≥' : '') + esc(fmtNum(total)) +
+        '</b> personas encontradas' + (totalKnown ? ' <span style="color:var(--text3)">· total de Apollo para estos filtros</span>' : '');
+    }
+
     var html = '<div class="pros-results-head">' +
-      '<div style="font-size:13px;color:var(--text2)"><b style="color:var(--text)">' +
-      (!totalKnown && rows.length ? '≥' : '') + esc(fmtNum(total)) +
-      '</b> personas encontradas' + (totalKnown ? ' <span style="color:var(--text3)">· total de Apollo para estos filtros</span>' : '') +
+      '<div style="font-size:13px;color:var(--text2)">' + headLine +
       (partial ? ' <span style="color:var(--text3)">· resultados parciales, máx. 50.000 visibles</span>' : '') +
-      (!totalKnown && rows.length ? ' <span style="color:var(--text3)">· Apollo no reporta el total exacto para esta búsqueda; usa «›» para ver más</span>' : '') +
+      (!totalKnown && rows.length && !newExact ? ' <span style="color:var(--text3)">· Apollo no reporta el total exacto para esta búsqueda; usa «›» para ver más</span>' : '') +
       '</div>' +
       '<div style="display:flex;align-items:center;gap:8px">' +
       '<select data-action="per-page" style="padding:5px 8px;font-size:12px">' +
@@ -2545,7 +2567,7 @@
         (s.filters.exclude_all_lists
           ? '🚫 Tus listas tienen ' + esc(fmtNum(excludedTotal)) + ' persona(s) guardadas: no se vuelven a mostrar'
           : '🚫 ' + esc(fmtNum(Math.max(excludedTotal, hidden))) + ' persona(s) excluidas por estar en las listas excluidas') +
-        (hidden > 0 ? ' · ' + esc(fmtNum(hidden)) + ' ocultas en los resultados cargados' : '') + '.</div>';
+        '.</div>';
     }
 
     if (s.hitFetchCap && rows.length < perPage) {
