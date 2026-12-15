@@ -202,6 +202,7 @@
       '.cb-lbl { font-size:11.5px; font-weight:600; color:var(--text2); margin-bottom:5px; text-transform:uppercase; letter-spacing:.03em; }',
       '.cb-hint { font-size:12px; color:var(--text3); line-height:1.45; }',
       '.cb-warn { font-size:12px; color:var(--amber); }',
+      '.cb-root input.cb-input-err { border-color:var(--red, #e5484d); box-shadow:0 0 0 3px color-mix(in srgb, var(--red, #e5484d) 18%, transparent); }',
       '.cb-err { font-size:12px; color:var(--red); }',
       '.cb-note { padding:10px 12px; border-radius:var(--r-md); background:var(--surface2); border:1px solid var(--hair); font-size:12.5px; color:var(--text2); line-height:1.45; }',
       '.cb-note.amber { border-color:var(--amber); background:var(--amber-soft); color:var(--text); }',
@@ -581,6 +582,12 @@
       elevaCountry: '',
       elevaPick: '',
     };
+
+    // Foto del borrador al abrir: al cancelar con cambios se pregunta antes de perderlos.
+    var initialSnapshot = JSON.stringify(st.draft);
+    function isDirty() { return JSON.stringify(st.draft) !== initialSnapshot; }
+    /** El borrador se puede guardar a medias en cualquier paso (solo pide el nombre) mientras la campaña sea nueva o siga en borrador. */
+    function canSaveDraftAnyStep() { return st.isNew || st.draft.status === 'draft'; }
 
     var root = h('div', { class: 'cb-root' });
     container.innerHTML = '';
@@ -1033,6 +1040,7 @@
       foot.appendChild(msg);
       var right = h('div', { class: 'pros-actions' });
       if (st.step > 1) right.appendChild(h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-action': 'cb-back', text: '← Atrás' }));
+      if (st.step < 4 && canSaveDraftAnyStep()) right.appendChild(h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-action': 'cb-save-draft', disabled: st.saving, title: 'Guárdala como está y termínala después desde «Editar».', text: 'Guardar borrador' }));
       if (st.step < 4) right.appendChild(h('button', { type: 'button', class: 'btn btn-primary btn-sm', 'data-action': 'cb-next', disabled: !!blockers.length, text: 'Siguiente →' }));
       else {
         right.appendChild(h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-action': 'cb-save-draft', disabled: st.saving, text: st.isNew ? 'Guardar borrador' : 'Guardar cambios' }));
@@ -1048,7 +1056,15 @@
     // ── Paso 1 · Base ──
     function renderBase() {
       var box = h('div', { style: 'display:flex;flex-direction:column;gap:16px' });
-      var nameI = h('input', { type: 'text', placeholder: 'Ej. CFOs retail Perú · septiembre', value: st.draft.name || '', 'data-key': 'name', maxlength: '120', oninput: function () { st.draft.name = nameI.value; } });
+      var nameI = h('input', { type: 'text', placeholder: 'Ej. CFOs retail Perú · septiembre', value: st.draft.name || '', 'data-key': 'name', maxlength: '120', required: 'required', 'aria-required': 'true', oninput: function () {
+        var had = !!String(st.draft.name || '').trim();
+        st.draft.name = nameI.value;
+        var has = !!String(st.draft.name || '').trim();
+        if (has) { st.nameMissing = false; nameI.classList.remove('cb-input-err'); var hint = root.querySelector('.cb-name-hint'); if (hint) hint.remove(); }
+        // Con o sin nombre cambian los pasos habilitados y el botón «Siguiente».
+        if (had !== has) refresh();
+      } });
+      if (st.nameMissing) nameI.classList.add('cb-input-err');
       var listSel = h('select', { onchange: function () { st.draft.list_id = listSel.value || null; loadMembers(); render(); } });
       listSel.appendChild(h('option', { value: '', text: 'Sin lista (enrolas después)', selected: !st.draft.list_id }));
       (o.lists || []).forEach(function (l) {
@@ -1070,16 +1086,23 @@
       } else if (!(o.lists || []).length) {
         listBox.appendChild(h('div', { class: 'cb-hint', style: 'margin-top:6px', text: 'Aún no tienes listas. Puedes guardar la campaña y enrolar leads después.' }));
       }
-      box.appendChild(h('div', { class: 'cb-grid2' }, h('div', { class: 'form-group' }, h('div', { class: 'cb-lbl', text: 'Nombre de la campaña' }), nameI), listBox));
+      var nameBox = h('div', { class: 'form-group' }, h('div', { class: 'cb-lbl', text: 'Nombre de la campaña *' }), nameI);
+      if (!String(st.draft.name || '').trim()) nameBox.appendChild(h('div', { class: 'cb-name-hint ' + (st.nameMissing ? 'cb-warn' : 'cb-hint'), style: 'margin-top:6px', text: 'Obligatorio: ponle nombre antes de elegir el punto de partida.' }));
+      box.appendChild(h('div', { class: 'cb-grid2' }, nameBox, listBox));
 
       // Con qué se entrenaron los mensajes y la cadencia IA de esta cuenta
       // (js/ai-training.js lo pinta; sin ese módulo queda vacío).
       box.appendChild(h('div', { 'data-ai-training-badge': 'campaigns' }));
-      box.appendChild(h('div', { class: 'cb-lbl', style: 'margin-bottom:0', text: st.startKind === 'current' ? 'Cadencia' : 'Punto de partida' }));
+      // Con una cadencia ya armada (también en una campaña nueva, al volver
+      // del paso 2 para corregir el nombre o la lista) se muestra primero y
+      // marcada: volver a pulsar la plantilla de origen ya no la rearma sin preguntar.
+      var hasFlow = st.draft.flow.nodes.length > 0;
+      var picked = hasFlow ? 'current' : st.startKind;
+      box.appendChild(h('div', { class: 'cb-lbl', style: 'margin-bottom:0', text: hasFlow ? 'Cadencia' : 'Punto de partida' }));
       var cards = h('div', { class: 'cb-cards' });
-      if (st.startKind === 'current') {
+      if (hasFlow) {
         var cur = h('button', { type: 'button', class: 'cb-start on', 'data-action': 'cb-start', 'data-kind': 'current' });
-        cur.appendChild(h('div', { class: 'cb-start-title', text: 'Cadencia actual' }));
+        cur.appendChild(h('div', { class: 'cb-start-title', text: st.isNew ? 'Tu cadencia · seguir editando' : 'Cadencia actual' }));
         cur.appendChild(h('div', { class: 'cb-start-sub', text: L.actions(st.draft.flow).length + ' envíos · ' + L.durationDays(st.draft.flow) + ' días' + (st.hasLeads ? ' · hay leads en curso: al editar, siguen desde su paso.' : '') }));
         cur.appendChild(miniFlow(st.draft.flow));
         cards.appendChild(cur);
@@ -1088,14 +1111,14 @@
       // data-credit-pos="inside": credit-costs.js coloca el badge DENTRO de la
       // tarjeta. Como hermano caía en el grid de tarjetas y se estiraba en un
       // círculo azul gigante (border-radius:999px sobre una celda de 200 px).
-      var ai = h('button', { type: 'button', class: 'cb-start' + (st.startKind === 'ai' ? ' on' : ''), 'data-action': 'cb-start', 'data-kind': 'ai', disabled: st.aiLoading, 'data-credit-cost': 'campaign_recommendation', 'data-credit-pos': 'inside' });
+      var ai = h('button', { type: 'button', class: 'cb-start' + (picked === 'ai' ? ' on' : ''), 'data-action': 'cb-start', 'data-kind': 'ai', disabled: st.aiLoading, 'data-credit-cost': 'campaign_recommendation', 'data-credit-pos': 'inside' });
       ai.appendChild(h('div', { class: 'cb-start-title' }, icon('ai', 'purple'), st.aiLoading ? 'Armando la cadencia…' : 'Recomendada por la IA'));
       ai.appendChild(h('div', { class: 'cb-start-sub', text: 'Arma la cadencia con tu contexto de empresa, el ICP y el brief, y con los canales que tienes conectados: ' + channelSummary() + '. Después la ajustas paso a paso.' }));
       cards.appendChild(ai);
       // Plantillas
       L.templates().forEach(function (t) {
         var missing = t.needs.filter(function (n) { return !needOk(n); });
-        var b = h('button', { type: 'button', class: 'cb-start' + (st.startKind === 'template:' + t.key ? ' on' : ''), 'data-action': 'cb-start', 'data-kind': 'template:' + t.key });
+        var b = h('button', { type: 'button', class: 'cb-start' + (picked === 'template:' + t.key ? ' on' : ''), 'data-action': 'cb-start', 'data-kind': 'template:' + t.key });
         b.appendChild(h('div', { class: 'cb-start-title', text: 'Plantilla · ' + t.label }));
         b.appendChild(h('div', { class: 'cb-start-sub', text: t.summary }));
         b.appendChild(miniFlow(t.build()));
@@ -1107,7 +1130,7 @@
       // Clonar
       var sources = (o.campaigns || []).filter(function (c) { return c.flow && L.normalize(c.flow).nodes.length && String(c.id) !== String(st.draft.id || ''); });
       if (sources.length) {
-        var cl = h('div', { class: 'cb-start' + (st.startKind && st.startKind.indexOf('clone:') === 0 ? ' on' : '') });
+        var cl = h('div', { class: 'cb-start' + (picked && picked.indexOf('clone:') === 0 ? ' on' : '') });
         cl.appendChild(h('div', { class: 'cb-start-title', text: 'Clonar otra campaña' }));
         var sel = h('select', { onchange: function () { st.cloneFrom = sel.value; } });
         sel.appendChild(h('option', { value: '', text: 'Elige la campaña…' }));
@@ -1117,7 +1140,7 @@
         cards.appendChild(cl);
       }
       // Desde cero
-      var z = h('button', { type: 'button', class: 'cb-start' + (st.startKind === 'scratch' ? ' on' : ''), 'data-action': 'cb-start', 'data-kind': 'scratch' });
+      var z = h('button', { type: 'button', class: 'cb-start' + (picked === 'scratch' ? ' on' : ''), 'data-action': 'cb-start', 'data-kind': 'scratch' });
       z.appendChild(h('div', { class: 'cb-start-title', text: 'Desde cero' }));
       z.appendChild(h('div', { class: 'cb-start-sub', text: 'Línea de tiempo vacía: agrega los pasos y las condiciones uno a uno.' }));
       cards.appendChild(z);
@@ -1137,7 +1160,7 @@
       });
       if (!matches.some(function (t) { return t.id === st.elevaPick; })) st.elevaPick = matches.length ? matches[0].id : '';
       var pick = st.eleva.find(function (t) { return t.id === st.elevaPick; }) || null;
-      var card = h('div', { class: 'cb-start' + (st.startKind && st.startKind.indexOf('eleva:') === 0 ? ' on' : '') });
+      var card = h('div', { class: 'cb-start' + (picked && picked.indexOf('eleva:') === 0 ? ' on' : '') });
       card.appendChild(h('div', { class: 'cb-start-title', text: 'Plantilla de Eleva' }));
       card.appendChild(h('div', { class: 'cb-start-sub', text: 'Cadencias que Eleva usa por vertical y país. Al usarla eliges tus plantillas de WhatsApp y tus campañas de LinkedIn.' }));
       var vSel = h('select', { 'aria-label': 'Vertical', onchange: function () { st.elevaVertical = vSel.value; render(); } });
@@ -1194,7 +1217,16 @@
     }
 
     function startWith(kind) {
-      if (kind === 'current') { st.startKind = 'current'; return render(); }
+      if (kind === 'current') { st.step = 2; st.picker = null; return render(); }
+      // El nombre va primero: sin él no se arma la cadencia (antes se podía
+      // seguir sin nombre y al lanzar había que volver al paso 1).
+      if (!String(st.draft.name || '').trim()) {
+        st.nameMissing = true;
+        render();
+        var ni = root.querySelector('[data-key="name"]');
+        if (ni) { ni.focus(); if (ni.scrollIntoView) ni.scrollIntoView({ block: 'center', behavior: 'smooth' }); }
+        return toast('Primero escribe el nombre de la campaña.', 'warn');
+      }
       var replace = function () {
         if (kind === 'ai') return startAi();
         if (kind === 'scratch') { setFlow(L.emptyFlow(), 'custom'); st.startKind = 'scratch'; st.step = 2; st.picker = { list: 'root', condId: null, index: 0 }; return render(); }
@@ -1225,7 +1257,7 @@
           return render();
         }
       };
-      if (st.draft.flow.nodes.length && st.startKind !== kind) {
+      if (st.draft.flow.nodes.length) {
         return confirmModal({
           title: 'Reemplazar la cadencia', confirmLabel: 'Reemplazar',
           message: st.hasLeads ? 'Esta campaña tiene leads en curso. Si reemplazas la cadencia, el motor los sigue por el orden de los pasos nuevos; los pasos ya enviados no se repiten.' : 'Se descartan los pasos que tienes en la línea de tiempo.',
@@ -1685,6 +1717,8 @@
       }
       var foot = root.querySelector('.cb-foot');
       if (foot) foot.replaceWith(renderFooter());
+      var head = root.querySelector('.cb-head');
+      if (head) head.replaceWith(renderHeader());
       if (st.step === 3) {
         var cards = root.querySelectorAll('.cb-msg[data-node]');
         Array.prototype.forEach.call(cards, function (card) {
@@ -1947,7 +1981,17 @@
       var action = el.getAttribute('data-action');
       var id = el.getAttribute('data-id');
       try {
-        if (action === 'cb-cancel') { e.stopPropagation(); return o.onCancel && o.onCancel(); }
+        if (action === 'cb-cancel') {
+          e.stopPropagation();
+          if (!isDirty()) return o.onCancel && o.onCancel();
+          return confirmModal({
+            title: 'Salir sin guardar', danger: true, confirmLabel: 'Salir sin guardar',
+            message: canSaveDraftAnyStep()
+              ? 'Se pierde lo que armaste. Si quieres terminarla después, cierra este aviso y pulsa «Guardar borrador».'
+              : 'Se pierden los cambios que hiciste a esta campaña.',
+            onConfirm: function () { return o.onCancel && o.onCancel(); },
+          });
+        }
         if (action === 'cb-goto') { e.stopPropagation(); var n = Number(el.getAttribute('data-step')); if (n <= st.step || canReach(n)) { st.step = n; st.picker = null; render(); } return; }
         if (action === 'cb-back') { e.stopPropagation(); st.step = Math.max(1, st.step - 1); st.picker = null; return render(); }
         if (action === 'cb-next') { e.stopPropagation(); if (stepBlockers(st.step).length) return; st.step = Math.min(4, st.step + 1); st.picker = null; return render(); }
@@ -1985,12 +2029,19 @@
           var launch = action === 'cb-launch';
           var blockers = stepBlockers(4).concat(stepBlockers(2)).concat(stepBlockers(1));
           if (launch && blockers.length) return toast(blockers[0], 'warn');
-          if (!launch && (!String(st.draft.name || '').trim())) return toast('Escribe un nombre para la campaña.', 'warn');
+          if (!launch && (!String(st.draft.name || '').trim())) {
+            if (st.step !== 1) { st.step = 1; st.picker = null; }
+            st.nameMissing = true;
+            render();
+            var nIn = root.querySelector('[data-key="name"]');
+            if (nIn) nIn.focus();
+            return toast('Escribe un nombre para la campaña.', 'warn');
+          }
           if (launch && !st.members.length) return toast('La lista no tiene leads: no hay a quién enrolar.', 'warn');
           var run = function () {
             st.saving = true;
             render();
-            return Promise.resolve(o.onSave(clone(st.draft), { launch: launch, members: st.members })).catch(function (err) {
+            return Promise.resolve(o.onSave(clone(st.draft), { launch: launch, members: st.members, asDraft: !launch && canSaveDraftAnyStep() })).catch(function (err) {
               st.saving = false;
               render();
               throw err;
