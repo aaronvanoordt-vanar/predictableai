@@ -51,3 +51,24 @@ Deno.test("fillVars: un dato que falta se informa, no se deja en blanco", () => 
   assertEquals(S.fillVars("Hola {{ first_name }}, {{cargo}}", { first_name: "Ana" }).missing, ["cargo"]);
   assertEquals(S.fillVars("{{otra}} queda igual", {}).text, "{{otra}} queda igual");
 });
+
+Deno.test("followUpOf: tu mensaje sin respuesta y sin cadencia que lo siga", () => {
+  const now = Date.parse("2026-12-16T12:00:00Z");
+  const lead = { contact_status: "saludo_enviado" };
+  const out = (at: string, extra = {}) => ({ direction: "out", channel: "linkedin", sent_at: at, status: "sent", ...extra });
+  const inn = (at: string) => ({ direction: "in", channel: "linkedin", sent_at: at });
+  const fu = S.followUpOf([out("2026-12-08T17:26:00Z")], lead, { now });
+  assertEquals(fu, { channel: "linkedin", last_at: "2026-12-08T17:26:00Z", days: 7, unanswered: 1 });
+  // Respondió después: no.
+  assertEquals(S.followUpOf([out("2026-12-08T10:00:00Z"), inn("2026-12-09T10:00:00Z")], lead, { now }), null);
+  // Respondió y tú volviste a escribir: dos mensajes sin respuesta desde su última respuesta.
+  assertEquals(S.followUpOf([inn("2026-12-01T10:00:00Z"), out("2026-12-02T10:00:00Z"), out("2026-12-10T10:00:00Z", { channel: "email" })], lead, { now })?.unanswered, 2);
+  // Una cadencia activa lo sigue, o ya hay reunión / dijo que no / sin lead: no.
+  assertEquals(S.followUpOf([out("2026-12-08T10:00:00Z")], lead, { now, activeCadence: true }), null);
+  assertEquals(S.followUpOf([out("2026-12-08T10:00:00Z")], { contact_status: "reunion_agendada" }, { now }), null);
+  assertEquals(S.followUpOf([out("2026-12-08T10:00:00Z")], null, { now }), null);
+  // Un envío fallido no cuenta como tu último mensaje.
+  assertEquals(S.followUpOf([inn("2026-12-01T10:00:00Z"), out("2026-12-08T10:00:00Z", { status: "failed" })], lead, { now }), null);
+  // No se presentó a la reunión: sí necesita seguimiento.
+  assertEquals(S.followUpOf([out("2026-12-08T10:00:00Z")], { contact_status: "no_show" }, { now })?.days, 8);
+});
