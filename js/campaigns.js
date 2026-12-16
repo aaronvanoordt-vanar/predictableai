@@ -216,7 +216,7 @@
     inboxHasReadAt: false,
     inboxError: null,
     convKey: null,
-    inboxFilter: { campaign: '', channel: '', status: '', q: '', fuDays: 2 },
+    inboxFilter: { campaign: '', channel: '', status: '', q: '', fuDays: 2, fuTouch: 'first' },
     fuSel: new Set(),          // conversaciones marcadas en «Esperan tu seguimiento»
     inboxActive: new Set(),    // member_id con una cadencia activa (esa cadencia ya hará el seguimiento)
     replyDraft: {},
@@ -1378,6 +1378,21 @@
     });
   }
   var FU_DEFAULT_DAYS = 2;
+  // «Sin seguimiento todavía» = solo recibió tu primer mensaje (el saludo
+  // tras aceptar la conexión, el primer email…); «Ya les hiciste seguimiento»
+  // = 2+ mensajes tuyos sin respuesta: ahí decides si insistir o soltarlo.
+  function fuTouchMatch(fu, touch) {
+    if (touch === 'first') return fu.unanswered === 1;
+    if (touch === 'followed') return fu.unanswered >= 2;
+    return true;
+  }
+  // Mensajes de seguimiento guardados (p. ej. «lo que le hubiera mandado si
+  // respondía el saludo»), por usuario y en este navegador.
+  function fuSavedKey() { return 'predictable_fu_msgs:' + (state.uid || 'anon'); }
+  function fuSavedList() {
+    try { var a = JSON.parse(localStorage.getItem(fuSavedKey()) || '[]'); return Array.isArray(a) ? a.filter(function (x) { return x && x.name && x.body; }) : []; } catch (e) { return []; }
+  }
+  function fuSavedWrite(list) { try { localStorage.setItem(fuSavedKey(), JSON.stringify(list.slice(0, 20))); } catch (e) { /* modo privado */ } }
   function fuAgo(days) { return days === 0 ? 'hoy' : days === 1 ? 'hace 1 día' : 'hace ' + days + ' días'; }
   function fuUnanswered(n) { return n === 1 ? '1 mensaje tuyo sin respuesta' : n + ' mensajes tuyos sin respuesta'; }
   /** Aviso con el conteo (Campañas y Bandeja). null si no hay nadie esperando. */
@@ -1394,6 +1409,7 @@
   function openFollowUps() {
     state.inboxFilter.status = 'followup';
     state.inboxFilter.fuDays = FU_DEFAULT_DAYS;
+    state.inboxFilter.fuTouch = 'first';
     state.convKey = null;
     var navItem = document.querySelector('.nav-item[data-pros-view="inbox"]');
     if (navItem) navItem.click(); else setView('inbox');
@@ -1586,7 +1602,11 @@
       if (f.campaign && !c.campaigns[f.campaign]) return false;
       if (f.channel && !c.channels[f.channel]) return false;
       if (f.status === 'unanswered' && !(c.last && c.last.direction === 'in')) return false;
-      if (f.status === 'followup') { c.fu = convFollowUp(c); if (!c.fu || c.fu.days < (f.fuDays || 0)) return false; }
+      if (f.status === 'followup') {
+        c.fu = convFollowUp(c);
+        if (!c.fu || c.fu.days < (f.fuDays || 0)) return false;
+        if (!fuTouchMatch(c.fu, f.fuTouch)) return false;
+      }
       if (f.status === 'replied' && !c.inCount) return false;
       if (f.status === 'sent_only' && c.inCount) return false;
       if (f.status === 'unread' && !c.unread) return false;
@@ -4808,8 +4828,62 @@
     var subjectRow = field('Asunto', subject);
     var bodyRow = field('Mensaje', body);
     var tplRow = field('Plantilla aprobada (WhatsApp)', tplSel);
+    // Mensajes guardados: el texto que usas siempre en el seguimiento.
+    var savedSel = h('select', { 'aria-label': 'Mensajes guardados' });
+    var savedName = h('input', { type: 'text', maxlength: '80', placeholder: 'Nombre (p. ej. Propuesta tras el saludo)', 'aria-label': 'Nombre del mensaje', style: 'flex:1;min-width:160px' });
+    var saveBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: 'Guardar este mensaje' });
+    var delBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: 'Borrar' });
+    function fillSaved(selName) {
+      savedSel.innerHTML = '';
+      var list = fuSavedList();
+      savedSel.appendChild(h('option', { value: '', text: list.length ? 'Elige un mensaje guardado…' : 'Aún no tienes mensajes guardados' }));
+      list.forEach(function (x) { var o = h('option', { value: x.name, text: x.name }); if (x.name === selName) o.selected = true; savedSel.appendChild(o); });
+      delBtn.style.display = savedSel.value ? '' : 'none';
+    }
+    savedSel.addEventListener('change', function () {
+      var x = fuSavedList().find(function (y) { return y.name === savedSel.value; });
+      if (x) { body.value = x.body; if (x.subject) subject.value = x.subject; savedName.value = x.name; }
+      delBtn.style.display = savedSel.value ? '' : 'none';
+      preview();
+    });
+    saveBtn.addEventListener('click', function () {
+      var text = String(body.value || '').trim();
+      if (!text) { toast('Escribe el mensaje antes de guardarlo.', 'warn'); return; }
+      var name = String(savedName.value || '').trim() || savedSel.value || text.split(/\s+/).slice(0, 6).join(' ');
+      name = name.slice(0, 80);
+      if (!name) return;
+      var list = fuSavedList().filter(function (y) { return y.name !== name; });
+      list.unshift({ name: name, body: text, subject: String(subject.value || '').trim() });
+      fuSavedWrite(list);
+      fillSaved(name);
+      toast('Mensaje guardado.', 'success');
+    });
+    delBtn.addEventListener('click', function () {
+      var n = savedSel.value;
+      if (!n) return;
+      fuSavedWrite(fuSavedList().filter(function (y) { return y.name !== n; }));
+      fillSaved('');
+      savedName.value = '';
+    });
+    fillSaved('');
+    var savedRow = h('div', {}, h('div', { class: 'pros-lbl', text: 'Mensajes guardados' }),
+      h('div', { style: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap' }, savedSel, delBtn),
+      h('div', { style: 'display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:6px' }, savedName, saveBtn));
+    var previewBox = h('div', { class: 'notranslate', style: 'white-space:pre-wrap;font-size:13px;line-height:1.45;background:var(--surface2);border-radius:10px;padding:10px 12px;max-height:180px;overflow:auto' });
+    var previewRow = h('div', {}, h('div', { class: 'pros-lbl', text: 'Vista previa' }), previewBox);
+    function preview() {
+      var r = recipientsNow()[0] || picked[0];
+      var text = String(body.value || '').trim();
+      previewRow.style.display = text ? '' : 'none';
+      if (!text || !r) return;
+      var filled = S.fillVars(text, r.member);
+      previewRow.firstChild.textContent = 'Vista previa · ' + memberName(r.member);
+      previewBox.textContent = filled.missing.length ? filled.text + '\n\n(Le falta {{' + filled.missing.join('}}, {{') + '}}: no se le envía.)' : filled.text;
+    }
+    body.addEventListener('input', preview);
     form.appendChild(field('Canal', chSel));
-    form.appendChild(subjectRow); form.appendChild(bodyRow); form.appendChild(tplRow);
+    form.appendChild(savedRow);
+    form.appendChild(subjectRow); form.appendChild(bodyRow); form.appendChild(previewRow); form.appendChild(tplRow);
     form.appendChild(h('div', { class: 'pros-hint', text: 'Variables: {{nombre}}, {{empresa}}, {{cargo}}. A quien le falte el dato no se le envía (nunca sale con un hueco). Cada mensaje sale como uno tuyo desde la Bandeja: no cuenta como paso de la campaña.' }));
     form.appendChild(info); form.appendChild(progress);
     function channelFor(r) {
@@ -4837,8 +4911,9 @@
       info.innerHTML = '';
       parts.forEach(function (t) { info.appendChild(h('span', { text: t })); info.appendChild(document.createTextNode(' ')); });
     }
-    chSel.addEventListener('change', sync);
+    chSel.addEventListener('change', function () { sync(); preview(); });
     sync();
+    preview();
     var sending = false;
     return openModal({
       title: opts.title || (picked.length === 1 ? 'Enviar mensaje a 1 lead' : 'Enviar mensaje a ' + picked.length + ' leads'),
@@ -5067,6 +5142,23 @@
         days.appendChild(h('button', { type: 'button', class: 'cmp-stage' + (on ? ' is-on' : ''), 'aria-pressed': String(on), 'data-action': 'fu-days', 'data-days': String(d[0]), text: d[1] }));
       });
       fuBox.appendChild(days);
+      var touch = h('div', { class: 'cmp-stages', style: 'padding:0' });
+      touch.appendChild(h('span', { class: 'pros-hint', text: 'Mensajes que les enviaste:' }));
+      var fuBase = followUpConvs(state.inboxFilter.fuDays || 0).filter(function (c) {
+        var ff = state.inboxFilter;
+        if (ff.campaign && !c.campaigns[ff.campaign]) return false;
+        if (ff.channel && !c.channels[ff.channel]) return false;
+        return true;
+      });
+      [['first', 'Solo el primer mensaje'], ['followed', 'Ya les hice seguimiento'], ['', 'Todos']].forEach(function (t) {
+        var n = fuBase.filter(function (c) { return fuTouchMatch(c.fu, t[0]); }).length;
+        var on = (state.inboxFilter.fuTouch || '') === t[0];
+        touch.appendChild(h('button', { type: 'button', class: 'cmp-stage' + (on ? ' is-on' : ''), 'aria-pressed': String(on), 'data-action': 'fu-touch', 'data-touch': t[0] },
+          h('span', { text: t[1] }), ' ', h('b', { text: String(n) })));
+      });
+      fuBox.appendChild(touch);
+      if (state.inboxFilter.fuTouch === 'first') fuBox.appendChild(h('div', { class: 'pros-hint', text: 'Solo recibieron tu primer mensaje (por ejemplo, el saludo después de aceptar tu conexión). Envíales lo que les hubieras escrito si te respondían.' }));
+      if (state.inboxFilter.fuTouch === 'followed') fuBox.appendChild(h('div', { class: 'pros-hint', text: 'Ya les escribiste más de una vez sin respuesta. Decide si vale un último intento o soltarlos.' }));
       var keys = shown.map(function (c) { return c.key; });
       var nSel = keys.filter(function (k) { return state.fuSel.has(k); }).length;
       var actRow = h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' });
@@ -6070,6 +6162,7 @@
     }
     if (action === 'fu-open') return openFollowUps();
     if (action === 'fu-days') { state.inboxFilter.fuDays = Number(btn.getAttribute('data-days')) || 0; return render(); }
+    if (action === 'fu-touch') { state.inboxFilter.fuTouch = btn.getAttribute('data-touch') || ''; state.fuSel.clear(); return render(); }
     if (action === 'fu-send') {
       var picks = followUpConvs(0).filter(function (c) { return state.fuSel.has(c.key); });
       return openBulkMessage(picks.map(function (c) { return { member_id: c.member_id, member: c.member, channel: c.fu.channel }; }), {

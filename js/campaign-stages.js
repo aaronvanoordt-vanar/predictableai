@@ -20,7 +20,9 @@
  *    el último mensaje (cualquier canal, campaña o Bandeja) es tuyo y no
  *    falló, el lead no contestó después, ninguna cadencia activa lo va a
  *    seguir y su estado no lo cierra (reunión, no interesado, baja).
- *    → { channel, last_at, days, unanswered } o null.
+ *    → { channel, last_at, days, unanswered, never_replied } o null.
+ *    unanswered = 1: solo recibió tu primer mensaje (p. ej. el saludo tras
+ *    aceptar la conexión); 2+: ya le hiciste seguimiento.
  *  • fillVars(text, member) → { text, missing }: {{nombre}}, {{empresa}},
  *    {{cargo}} (y first_name / company / title). Un dato que falta NO se deja
  *    en blanco: se informa en `missing` y ese lead no se envía.
@@ -124,7 +126,8 @@
     var days = Math.max(0, Math.floor((now - new Date(last.sent_at).getTime()) / DAY));
     var ch = String(last.channel || '');
     if (/linkedin/.test(ch)) ch = 'linkedin';
-    return { channel: ch, last_at: last.sent_at, days: days, unanswered: unanswered };
+    var neverReplied = !msgs.some(function (m) { return m.direction === 'in'; });
+    return { channel: ch, last_at: last.sent_at, days: days, unanswered: unanswered, never_replied: neverReplied };
   }
 
   global.campaignStages = {
