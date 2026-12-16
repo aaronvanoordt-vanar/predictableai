@@ -15,6 +15,12 @@
  *    que terminó sin responder: si la cadencia terminó sola, el que sigue a su
  *    último paso (lo que el usuario agregó al final); si se detuvo a mano, el
  *    paso en el que estaba. null = no hay desde dónde seguir.
+ *  • followUpOf(messages, member, { now, activeCadence }) → la conversación
+ *    espera TU seguimiento (2026-12-16, «la venta se basa en el follow-up»):
+ *    el último mensaje (cualquier canal, campaña o Bandeja) es tuyo y no
+ *    falló, el lead no contestó después, ninguna cadencia activa lo va a
+ *    seguir y su estado no lo cierra (reunión, no interesado, baja).
+ *    → { channel, last_at, days, unanswered } o null.
  *  • fillVars(text, member) → { text, missing }: {{nombre}}, {{empresa}},
  *    {{cargo}} (y first_name / company / title). Un dato que falta NO se deja
  *    en blanco: se informa en `missing` y ese lead no se envía.
@@ -96,7 +102,34 @@
     return { text: out, missing: missing };
   }
 
+  // Estados del lead que cierran el seguimiento: ya hay reunión o ya dijo que no.
+  var FOLLOWUP_CLOSED = ['reunion_agendada', 'reunion_tomada', 'no_interesado', 'dado_de_baja'];
+  var DAY = 24 * 60 * 60 * 1000;
+  function followUpOf(messages, member, opts) {
+    opts = opts || {};
+    if (!member || FOLLOWUP_CLOSED.indexOf(member.contact_status) !== -1 || opts.activeCadence) return null;
+    var msgs = (messages || []).filter(function (m) {
+      if (!m || !m.sent_at) return false;
+      if (m.payload && m.payload.type === 'reaction') return false;
+      if (m.channel === 'voice') return false;
+      if (m.direction !== 'in' && (m.status === 'failed' || m.status === 'sending')) return false;
+      return true;
+    }).sort(function (a, b) { return new Date(a.sent_at) - new Date(b.sent_at); });
+    if (!msgs.length) return null;
+    var last = msgs[msgs.length - 1];
+    if (last.direction === 'in') return null;
+    var unanswered = 0;
+    for (var i = msgs.length - 1; i >= 0 && msgs[i].direction !== 'in'; i--) unanswered++;
+    var now = opts.now != null ? Number(opts.now) : Date.now();
+    var days = Math.max(0, Math.floor((now - new Date(last.sent_at).getTime()) / DAY));
+    var ch = String(last.channel || '');
+    if (/linkedin/.test(ch)) ch = 'linkedin';
+    return { channel: ch, last_at: last.sent_at, days: days, unanswered: unanswered };
+  }
+
   global.campaignStages = {
+    FOLLOWUP_CLOSED: FOLLOWUP_CLOSED,
+    followUpOf: followUpOf,
     STAGES: STAGES,
     NATURAL_END: NATURAL_END,
     stageOf: stageOf,

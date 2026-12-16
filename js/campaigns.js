@@ -216,7 +216,9 @@
     inboxHasReadAt: false,
     inboxError: null,
     convKey: null,
-    inboxFilter: { campaign: '', channel: '', status: '', q: '' },
+    inboxFilter: { campaign: '', channel: '', status: '', q: '', fuDays: 2 },
+    fuSel: new Set(),          // conversaciones marcadas en «Esperan tu seguimiento»
+    inboxActive: new Set(),    // member_id con una cadencia activa (esa cadencia ya hará el seguimiento)
     replyDraft: {},
     replyFile: {},             // key → File adjunto por WhatsApp (aún sin enviar)
     rec: null,                 // nota de voz grabándose: { key, recorder, stream, chunks, started, timer, cancelled }
@@ -1340,12 +1342,63 @@
         if (mr.error) { console.warn('[campaigns] inbox members:', mr.error.message); break; }
         (mr.data || []).forEach(function (m) { state.inboxMembers[m.id] = m; });
       }
+      await loadInboxActive(Object.keys(state.inboxMembers));
       await loadInboxSignals();
     } catch (e) {
       state.inboxError = errMsg(e);
       state.inbox = [];
     }
   }
+  // Leads con una cadencia en curso: esa cadencia les hace el seguimiento, así
+  // que no aparecen en «Esperan tu seguimiento». Falla suave: sin el dato no se
+  // excluye a nadie (mejor sobrar que esconder un lead sin seguimiento).
+  async function loadInboxActive(ids) {
+    var act = new Set();
+    for (var i = 0; i < ids.length; i += 200) {
+      var r = await sb().from('campaign_enrollments').select('member_id').in('member_id', ids.slice(i, i + 200)).in('status', ['active', 'processing']);
+      if (r.error) { console.warn('[campaigns] inbox cadences:', r.error.message); break; }
+      (r.data || []).forEach(function (x) { act.add(String(x.member_id)); });
+    }
+    state.inboxActive = act;
+  }
+
+  // ── Seguimiento (2026-12-16): «la venta se basa en el follow-up» ─────────
+  // Conversaciones donde lo último es un mensaje tuyo sin respuesta y nada lo
+  // va a seguir solo. La regla vive en js/campaign-stages.js (followUpOf).
+  function convFollowUp(conv) {
+    var S = global.campaignStages;
+    if (!S || !conv || conv.draft || !conv.member_id) return null;
+    return S.followUpOf(conv.messages, conv.member, { activeCadence: state.inboxActive.has(String(conv.member_id)) });
+  }
+  function followUpConvs(minDays) {
+    return buildConversations().filter(function (c) {
+      var fu = convFollowUp(c);
+      c.fu = fu;
+      return !!fu && fu.days >= (minDays || 0);
+    });
+  }
+  var FU_DEFAULT_DAYS = 2;
+  function fuAgo(days) { return days === 0 ? 'hoy' : days === 1 ? 'hace 1 día' : 'hace ' + days + ' días'; }
+  function fuUnanswered(n) { return n === 1 ? '1 mensaje tuyo sin respuesta' : n + ' mensajes tuyos sin respuesta'; }
+  /** Aviso con el conteo (Campañas y Bandeja). null si no hay nadie esperando. */
+  function followUpStrip() {
+    var n = followUpConvs(FU_DEFAULT_DAYS).length;
+    if (!n) return null;
+    var box = h('div', { class: 'cmp-newsteps cmp-fu-strip' });
+    box.appendChild(h('span', { style: 'flex:1;min-width:220px' },
+      h('b', { text: n === 1 ? '1 lead espera tu seguimiento.' : n + ' leads esperan tu seguimiento.' }), ' ',
+      h('span', { text: 'Les escribiste hace 2 días o más, no respondieron y ninguna campaña los va a volver a contactar.' })));
+    box.appendChild(h('button', { type: 'button', class: 'btn btn-teal btn-sm', 'data-action': 'fu-open', text: 'Ver y hacer seguimiento' }));
+    return box;
+  }
+  function openFollowUps() {
+    state.inboxFilter.status = 'followup';
+    state.inboxFilter.fuDays = FU_DEFAULT_DAYS;
+    state.convKey = null;
+    var navItem = document.querySelector('.nav-item[data-pros-view="inbox"]');
+    if (navItem) navItem.click(); else setView('inbox');
+  }
+
   // Señales del Radar de los leads de la bandeja (RLS: solo las del usuario).
   // Falla suave: sin la fila queda la copia del snapshot (memberRadar).
   async function loadInboxSignals() {
@@ -1533,6 +1586,7 @@
       if (f.campaign && !c.campaigns[f.campaign]) return false;
       if (f.channel && !c.channels[f.channel]) return false;
       if (f.status === 'unanswered' && !(c.last && c.last.direction === 'in')) return false;
+      if (f.status === 'followup') { c.fu = convFollowUp(c); if (!c.fu || c.fu.days < (f.fuDays || 0)) return false; }
       if (f.status === 'replied' && !c.inCount) return false;
       if (f.status === 'sent_only' && c.inCount) return false;
       if (f.status === 'unread' && !c.unread) return false;
@@ -3940,6 +3994,8 @@
   function renderCampaignCards() {
     var wrap = h('div');
     if (state.loading) { wrap.appendChild(h('div', { class: 'pros-hint', text: 'Cargando campañas…' })); return wrap; }
+    var fuStrip = followUpStrip();
+    if (fuStrip) { fuStrip.style.margin = '0 0 14px'; wrap.appendChild(fuStrip); }
     if (!state.campaigns.length) {
       var box = h('div', { class: 'chart-card' });
       box.innerHTML = emptyHtml(SVG.campaign, 'Aún no tienes campañas', 'Crea la primera: la IA te propone la cadencia o eliges una plantilla, y la lanzas sobre una lista. Se detiene sola cuando el lead responde por cualquier canal.',
@@ -4565,10 +4621,23 @@
     var S = stagesLib();
     return S ? S.stageOf(e, byEnroll[e.id] || []) : '';
   }
+  /** Terminó la cadencia sin responder después de recibir algo tuyo: espera tu seguimiento. */
+  function enrollmentNeedsFollowUp(e, byEnroll) {
+    var S = stagesLib();
+    if (!S || !e || e.status !== 'completed' || e.replied_at) return false;
+    if (e.member && S.FOLLOWUP_CLOSED.indexOf(e.member.contact_status) !== -1) return false;
+    var st = enrollmentStage(e, byEnroll);
+    return st === 'connected' || st === 'messaged' || st === 'seen';
+  }
+  function lastSentChannel(e, byEnroll) {
+    var ev = (byEnroll[e.id] || []).find(function (x) { return x.type === 'sent' || x.type === 'connection_accepted'; });
+    return ev ? chanKey(ev.channel) : '';
+  }
   function visibleEnrollments(byEnroll) {
     var S = stagesLib();
     return state.enrollments.filter(function (e) {
-      if (state.enStage && enrollmentStage(e, byEnroll) !== state.enStage) return false;
+      if (state.enStage === 'followup') { if (!enrollmentNeedsFollowUp(e, byEnroll)) return false; }
+      else if (state.enStage && enrollmentStage(e, byEnroll) !== state.enStage) return false;
       if (state.enPhase && S && S.phaseOf(e) !== state.enPhase) return false;
       return true;
     });
@@ -4600,6 +4669,12 @@
     var strip = h('div', { class: 'cmp-stages', role: 'group', 'aria-label': 'Etapa de los leads' });
     strip.appendChild(h('button', { type: 'button', class: 'cmp-stage' + (!state.enStage ? ' is-on' : ''), 'data-action': 'en-stage', 'data-stage': '', 'aria-pressed': String(!state.enStage) },
       h('span', { text: 'Todas' }), h('b', { text: String(state.enrollments.length) })));
+    var nFu = state.enrollments.filter(function (e) { return enrollmentNeedsFollowUp(e, byEnroll); }).length;
+    if (nFu) {
+      var onFu = state.enStage === 'followup';
+      strip.appendChild(h('button', { type: 'button', class: 'cmp-stage' + (onFu ? ' is-on' : ''), style: onFu ? '' : 'border-color:var(--amber, #b45309)', 'data-action': 'en-stage', 'data-stage': 'followup', 'aria-pressed': String(onFu), title: 'Terminaron la cadencia sin responder: nadie les va a escribir si no lo haces tú.' },
+        h('span', { text: 'Esperan tu seguimiento' }), h('b', { text: String(nFu) })));
+    }
     S.STAGES.forEach(function (st) {
       if (!counts[st.key]) return;
       var on = state.enStage === st.key;
@@ -4706,17 +4781,22 @@
     return hasPhone(m);
   }
 
-  function openBulkMessage(c) {
+  function openBulkMessage(recipients, opts) {
+    opts = opts || {};
     var S = stagesLib();
-    var picked = selectedEnrollments();
+    var picked = (recipients || []).filter(function (r) { return r && r.member_id && r.member; });
     if (!picked.length || !S) return;
     var chans = bulkChannels();
     if (!chans.length) {
       return openModal({ title: 'Enviar mensaje', bodyNode: h('p', { text: 'Conecta tu cuenta de LinkedIn, un buzón de email o WhatsApp en Canales para escribir desde aquí.' }),
         actions: [{ label: 'Cerrar' }, { label: 'Ir a Canales', className: 'logout-btn logout-btn-confirm', onClick: function (api) { api.close(); openChannels(); } }] });
     }
+    // «El mismo canal»: cada lead recibe el seguimiento por donde le escribiste
+    // por última vez (el saludo de LinkedIn sigue por LinkedIn, el email por email).
+    var canSame = picked.every(function (r) { return !!r.channel; });
     var form = h('div', { style: 'display:flex;flex-direction:column;gap:10px' });
     var chSel = h('select', { 'aria-label': 'Canal' });
+    if (canSame) chSel.appendChild(h('option', { value: 'same', text: 'Por donde le escribiste la última vez' }));
     chans.forEach(function (k) { chSel.appendChild(h('option', { value: k, text: chanLabel(k) })); });
     var subject = h('input', { type: 'text', placeholder: 'Asunto', maxlength: '200' });
     var body = h('textarea', { rows: '6', placeholder: 'Hola {{nombre}}, …', maxlength: '4000', style: 'resize:vertical' });
@@ -4727,35 +4807,41 @@
     function field(label, control) { return h('div', {}, h('div', { class: 'pros-lbl', text: label }), control); }
     var subjectRow = field('Asunto', subject);
     var bodyRow = field('Mensaje', body);
-    var tplRow = field('Plantilla aprobada', tplSel);
+    var tplRow = field('Plantilla aprobada (WhatsApp)', tplSel);
     form.appendChild(field('Canal', chSel));
     form.appendChild(subjectRow); form.appendChild(bodyRow); form.appendChild(tplRow);
     form.appendChild(h('div', { class: 'pros-hint', text: 'Variables: {{nombre}}, {{empresa}}, {{cargo}}. A quien le falte el dato no se le envía (nunca sale con un hueco). Cada mensaje sale como uno tuyo desde la Bandeja: no cuenta como paso de la campaña.' }));
     form.appendChild(info); form.appendChild(progress);
-    function recipients() {
-      var ch = chSel.value;
-      return picked.filter(function (e) { return bulkReach(e.member, ch); });
+    function channelFor(r) {
+      var ch = chSel.value === 'same' ? chanKey(r.channel) : chSel.value;
+      return chans.indexOf(ch) === -1 ? '' : ch;
+    }
+    function recipientsNow() {
+      return picked.filter(function (r) { var ch = channelFor(r); return ch && bulkReach(r.member, ch); });
     }
     function sync() {
-      var ch = chSel.value;
-      subjectRow.style.display = ch === 'email' ? '' : 'none';
-      bodyRow.style.display = ch === 'whatsapp' ? 'none' : '';
-      tplRow.style.display = ch === 'whatsapp' ? '' : 'none';
-      var r = recipients();
-      var what = ch === 'linkedin' ? 'LinkedIn' : ch === 'email' ? 'email' : 'teléfono';
-      var parts = [(r.length === 1 ? '1 lead tiene ' + what : r.length + ' leads tienen ' + what) + ' de ' + picked.length + ' seleccionados.'];
-      if (r.length > BULK_MAX) parts.push(ch === 'linkedin' ? 'Se envían los primeros 50 en esta tanda (LinkedIn recomienda no pasar de 50 mensajes al día por cuenta).' : 'Se envían los primeros 50 en esta tanda.');
-      if (ch === 'linkedin') parts.push('LinkedIn solo deja escribirle a un contacto (alguien que aceptó tu conexión): a los demás no les llega.');
-      if (ch === 'whatsapp') parts.push('Por WhatsApp solo sale una plantilla aprobada (fuera de la ventana de 24 h no se puede texto libre).');
-      if (ch === 'whatsapp' && !tplSel.options.length) parts.push('No tienes plantillas aprobadas.');
+      var r = recipientsNow();
+      var used = {};
+      r.forEach(function (x) { used[channelFor(x)] = true; });
+      var onlyWa = Object.keys(used).length === 1 && used.whatsapp;
+      subjectRow.style.display = used.email ? '' : 'none';
+      subject.placeholder = chSel.value === 'same' ? 'Re: (vacío = responde en el mismo hilo)' : 'Asunto';
+      bodyRow.style.display = onlyWa ? 'none' : '';
+      tplRow.style.display = used.whatsapp ? '' : 'none';
+      var parts = [r.length === 1 ? '1 de ' + picked.length + ' seleccionados recibe el mensaje.' : r.length + ' de ' + picked.length + ' seleccionados reciben el mensaje.'];
+      if (r.length < picked.length) parts.push('A los demás les falta el dato de contacto de ese canal o el canal no está conectado.');
+      if (r.length > BULK_MAX) parts.push(used.linkedin ? 'Se envían los primeros 50 en esta tanda (LinkedIn recomienda no pasar de 50 mensajes al día por cuenta).' : 'Se envían los primeros 50 en esta tanda.');
+      if (used.linkedin) parts.push('LinkedIn solo deja escribirle a un contacto (alguien que aceptó tu conexión): a los demás no les llega.');
+      if (used.whatsapp) parts.push('Por WhatsApp solo sale una plantilla aprobada (fuera de la ventana de 24 h no se puede texto libre).');
+      if (used.whatsapp && !tplSel.options.length) parts.push('No tienes plantillas aprobadas.');
       info.innerHTML = '';
       parts.forEach(function (t) { info.appendChild(h('span', { text: t })); info.appendChild(document.createTextNode(' ')); });
     }
     chSel.addEventListener('change', sync);
     sync();
     var sending = false;
-    var api = openModal({
-      title: 'Enviar mensaje a ' + (picked.length === 1 ? '1 lead' : picked.length + ' leads'),
+    return openModal({
+      title: opts.title || (picked.length === 1 ? 'Enviar mensaje a 1 lead' : 'Enviar mensaje a ' + picked.length + ' leads'),
       width: 560,
       bodyNode: form,
       onClose: function () { sending = false; },
@@ -4763,42 +4849,49 @@
         { label: 'Cancelar' },
         { label: 'Enviar', className: 'logout-btn logout-btn-confirm', onClick: async function (m) {
           if (sending) return;
-          var ch = chSel.value;
-          var text = String(body.value || '').trim();
-          var tpl = ch === 'whatsapp' ? tplSel.value : '';
-          if (ch === 'whatsapp' && !tpl) throw new Error('Elige una plantilla aprobada.');
-          if (ch !== 'whatsapp' && !text) throw new Error('Escribe el mensaje.');
-          if (ch === 'email' && !String(subject.value || '').trim()) throw new Error('Escribe el asunto.');
-          var list = recipients().slice(0, BULK_MAX);
+          var list = recipientsNow().slice(0, BULK_MAX);
           if (!list.length) throw new Error('Ninguno de los seleccionados tiene ese dato de contacto.');
+          var needsText = list.some(function (r) { return channelFor(r) !== 'whatsapp'; });
+          var text = String(body.value || '').trim();
+          var tpl = tplSel.value;
+          if (list.some(function (r) { return channelFor(r) === 'whatsapp'; }) && !tpl) throw new Error('Elige una plantilla aprobada.');
+          if (needsText && !text) throw new Error('Escribe el mensaje.');
+          if (chSel.value === 'email' && !String(subject.value || '').trim()) throw new Error('Escribe el asunto.');
           var skipped = [];
           // Lista «No contactar»: quien está suprimido en ese canal no recibe nada.
           if (global.suppression && global.suppression.checkMembers) {
-            var sup = await global.suppression.checkMembers(list.map(function (e) { return e.member_id; }), [ch]);
-            if (sup) list = list.filter(function (e) { var r = sup[e.member_id]; if (r && r[ch]) { skipped.push(memberName(e.member) + ' — «No contactar»'); return false; } return true; });
+            var byCh = {};
+            list.forEach(function (r) { var ch = channelFor(r); (byCh[ch] = byCh[ch] || []).push(r); });
+            var keep = [];
+            for (var chk in byCh) {
+              var sup = await global.suppression.checkMembers(byCh[chk].map(function (r) { return r.member_id; }), [chk]);
+              byCh[chk].forEach(function (r) { var x = sup && sup[r.member_id]; if (x && x[chk]) skipped.push(memberName(r.member) + ' — «No contactar»'); else keep.push(r); });
+            }
+            list = keep;
           }
           sending = true;
           m.setBusy(true);
           var sent = 0;
           var failed = [];
           for (var i = 0; i < list.length && sending; i++) {
-            var e = list[i];
-            var filled = S.fillVars(text, e.member);
-            var subj = S.fillVars(String(subject.value || ''), e.member);
-            var miss = filled.missing.concat(subj.missing);
-            if (ch !== 'whatsapp' && miss.length) { skipped.push(memberName(e.member) + ' — {{' + miss.join('}}, {{') + '}}'); continue; }
+            var r = list[i];
+            var ch = channelFor(r);
+            var filled = S.fillVars(text, r.member);
+            var subj = S.fillVars(String(subject.value || ''), r.member);
+            var miss = ch === 'whatsapp' ? [] : filled.missing.concat(subj.missing);
+            if (miss.length) { skipped.push(memberName(r.member) + ' — {{' + miss.join('}}, {{') + '}}'); continue; }
             progress.textContent = 'Enviando ' + (i + 1) + ' de ' + list.length + '…';
-            var payload = { channel: ch, member_id: e.member_id };
+            var payload = { channel: ch, member_id: r.member_id };
             if (ch === 'whatsapp') payload.template = tpl; else payload.body = filled.text;
-            if (ch === 'email') payload.subject = subj.text.trim();
+            if (ch === 'email') payload.subject = subj.text.trim() || 'Re:';
             try {
               await edgeFetch(FN_INBOX, payload);
               sent++;
             } catch (err) {
-              failed.push(memberName(e.member) + ': ' + errMsg(err));
+              failed.push(memberName(r.member) + ': ' + errMsg(err));
             }
             // Ritmo humano en LinkedIn: unos segundos al azar entre mensajes.
-            if (ch === 'linkedin' && i < list.length - 1) await new Promise(function (r) { setTimeout(r, 2500 + Math.random() * 3500); });
+            if (ch === 'linkedin' && i < list.length - 1) await new Promise(function (res) { setTimeout(res, 2500 + Math.random() * 3500); });
           }
           sending = false;
           m.setBusy(false);
@@ -4817,11 +4910,10 @@
             m.close();
           }
           toast(sent === 1 ? '1 mensaje enviado. Lo ves en la Bandeja.' : sent + ' mensajes enviados. Los ves en la Bandeja.', sent ? 'success' : 'warn');
-          if (sent) { state.enSel.clear(); render(); }
+          if (sent && opts.onSent) opts.onSent();
         } },
       ],
     });
-    return api;
   }
 
   function renderEnrollmentsTable(c) {
@@ -4952,7 +5044,7 @@
     var search = h('input', { type: 'search', placeholder: 'Buscar por nombre, empresa o cargo…', 'data-action': 'inbox-filter-q', value: state.inboxFilter.q || '' });
     filters.appendChild(search);
     var stSel = h('select', { 'data-action': 'inbox-filter-status' });
-    [['', 'Todas las conversaciones'], ['unanswered', 'Sin responder (última palabra del lead)'], ['unread', 'Sin leer'], ['replied', 'Respondieron'], ['sent_only', 'Solo enviados (sin respuesta)'], ['favorites', '★ Favoritos']].forEach(function (x) { var o = h('option', { value: x[0], text: x[1] }); if (x[0] === state.inboxFilter.status) o.selected = true; stSel.appendChild(o); });
+    [['', 'Todas las conversaciones'], ['followup', 'Esperan tu seguimiento'], ['unanswered', 'Sin responder (última palabra del lead)'], ['unread', 'Sin leer'], ['replied', 'Respondieron'], ['sent_only', 'Solo enviados (sin respuesta)'], ['favorites', '★ Favoritos']].forEach(function (x) { var o = h('option', { value: x[0], text: x[1] }); if (x[0] === state.inboxFilter.status) o.selected = true; stSel.appendChild(o); });
     filters.appendChild(stSel);
     var row1 = h('div', { class: 'cmp-filter-row' });
     var chSel = h('select', { 'data-action': 'inbox-filter-channel' });
@@ -4963,6 +5055,30 @@
     row1.appendChild(chSel); row1.appendChild(campSel);
     filters.appendChild(row1);
     left.appendChild(filters);
+    var fuMode = state.inboxFilter.status === 'followup';
+    if (!fuMode) { var fuStrip = followUpStrip(); if (fuStrip) left.appendChild(fuStrip); }
+    if (fuMode) {
+      var fuBox = h('div', { class: 'cmp-bulkbar', style: 'flex-direction:column;align-items:stretch' });
+      fuBox.appendChild(h('div', { class: 'pros-hint', text: 'Les escribiste, no respondieron y ninguna campaña activa los va a volver a contactar. Selecciónalos y hazles el seguimiento en bloque: cada uno por el canal donde le escribiste.' }));
+      var days = h('div', { class: 'cmp-stages', style: 'padding:0' });
+      days.appendChild(h('span', { class: 'pros-hint', text: 'Tu último mensaje fue:' }));
+      [[0, 'Cuando sea'], [2, 'Hace 2+ días'], [5, 'Hace 5+ días'], [10, 'Hace 10+ días']].forEach(function (d) {
+        var on = (state.inboxFilter.fuDays || 0) === d[0];
+        days.appendChild(h('button', { type: 'button', class: 'cmp-stage' + (on ? ' is-on' : ''), 'aria-pressed': String(on), 'data-action': 'fu-days', 'data-days': String(d[0]), text: d[1] }));
+      });
+      fuBox.appendChild(days);
+      var keys = shown.map(function (c) { return c.key; });
+      var nSel = keys.filter(function (k) { return state.fuSel.has(k); }).length;
+      var actRow = h('div', { style: 'display:flex;gap:8px;align-items:center;flex-wrap:wrap' });
+      var all = h('input', { type: 'checkbox', 'data-action': 'fu-check-all', id: 'cmp-fu-all' });
+      if (keys.length && nSel === keys.length) all.checked = true;
+      actRow.appendChild(h('label', { for: 'cmp-fu-all', style: 'display:inline-flex;gap:6px;align-items:center;cursor:pointer' }, all, h('span', { text: 'Seleccionar todos' })));
+      var sendBtn = h('button', { type: 'button', class: 'btn btn-teal btn-sm', 'data-action': 'fu-send', text: nSel ? 'Hacer seguimiento (' + nSel + ')' : 'Hacer seguimiento' });
+      if (!nSel) sendBtn.disabled = true;
+      actRow.appendChild(sendBtn);
+      fuBox.appendChild(actRow);
+      left.appendChild(fuBox);
+    }
     // El contador describe lo que se ve: las conversaciones filtradas y, de
     // ellas, solo los mensajes de la campaña/canal elegidos. Antes sumaba la
     // bandeja entera (203 enviados con una campaña de 100 leads filtrada) y
@@ -5012,6 +5128,11 @@
     shown.forEach(function (conv) {
       var item = h('div', { class: 'cmp-conv' + (conv.key === state.convKey ? ' active' : ''), 'data-action': 'conv-open', 'data-key': conv.key });
       var name = h('div', { class: 'cmp-conv-name' });
+      if (fuMode) {
+        var cb = h('input', { type: 'checkbox', 'data-action': 'fu-check', 'data-key': conv.key, 'aria-label': 'Seleccionar ' + convName(conv), style: 'margin-right:6px' });
+        if (state.fuSel.has(conv.key)) cb.checked = true;
+        name.appendChild(cb);
+      }
       if (conv.unread) name.appendChild(h('span', { class: 'cmp-unread' }));
       name.appendChild(h('span', { class: 'nm', text: convName(conv) }));
       if (conv.member && conv.member.is_favorite) name.appendChild(h('span', { class: 'cmp-fav-mark', title: 'Favorito', text: '★' }));
@@ -5024,6 +5145,10 @@
       item.appendChild(h('div', { class: 'cmp-conv-sub', text: convSub(conv) }));
       var snippet = conv.last ? ((conv.last.direction === 'out' && !isReaction(conv.last) ? 'Tú: ' : '') + bubbleText(conv.last)) : '';
       item.appendChild(h('div', { class: 'cmp-conv-snip notranslate', text: snippet }));
+      if (fuMode && conv.fu) {
+        item.appendChild(h('div', { class: 'cmp-conv-sub', style: 'color:var(--amber, #b45309);font-weight:600' },
+          h('span', { text: fuUnanswered(conv.fu.unanswered) }), ' · ', h('span', { text: fuAgo(conv.fu.days) })));
+      }
       list.appendChild(item);
     });
     left.appendChild(list);
@@ -5938,7 +6063,20 @@
     if (action === 'en-stop' && id) return updateEnrollment(id, { status: 'completed', next_run_at: null, stop_reason: 'Detenido a mano.' }).then(function () { return openCampaign(state.activeId); });
     if (action === 'en-stage') { state.enStage = btn.getAttribute('data-stage') || ''; return render(); }
     if (action === 'en-sel-clear') { state.enSel.clear(); return render(); }
-    if (action === 'en-bulk-msg') { var cB = findCampaign(state.activeId); if (cB) openBulkMessage(cB); return; }
+    if (action === 'en-bulk-msg') {
+      var byE = eventsByEnrollment();
+      return openBulkMessage(selectedEnrollments().map(function (en) { return { member_id: en.member_id, member: en.member, channel: lastSentChannel(en, byE) }; }),
+        { onSent: function () { state.enSel.clear(); render(); } });
+    }
+    if (action === 'fu-open') return openFollowUps();
+    if (action === 'fu-days') { state.inboxFilter.fuDays = Number(btn.getAttribute('data-days')) || 0; return render(); }
+    if (action === 'fu-send') {
+      var picks = followUpConvs(0).filter(function (c) { return state.fuSel.has(c.key); });
+      return openBulkMessage(picks.map(function (c) { return { member_id: c.member_id, member: c.member, channel: c.fu.channel }; }), {
+        title: picks.length === 1 ? 'Seguimiento a 1 lead' : 'Seguimiento a ' + picks.length + ' leads',
+        onSent: function () { state.fuSel.clear(); return loadInbox().then(render); },
+      });
+    }
     if (action === 'en-continue-sel') { var cS = findCampaign(state.activeId); if (cS) return continueLeads(cS, continuable(selectedEnrollments(), cS), btn); return; }
     if (action === 'en-continue-new') { var cN = findCampaign(state.activeId); if (cN) return continueLeads(cN, continuable(newStepLeads(cN), cN), btn); return; }
     if (action === 'en-expand' && id) {
@@ -6223,6 +6361,13 @@
       enrollCandidates().forEach(function (m) {
         if (t.checked) state.selected.add(String(m.id)); else state.selected.delete(String(m.id));
       });
+      render();
+    } else if (action === 'fu-check') {
+      var fk = t.getAttribute('data-key');
+      if (t.checked) state.fuSel.add(fk); else state.fuSel.delete(fk);
+      render();
+    } else if (action === 'fu-check-all') {
+      filteredConversations(buildConversations()).forEach(function (cv) { if (t.checked) state.fuSel.add(cv.key); else state.fuSel.delete(cv.key); });
       render();
     } else if (action === 'en-check') {
       var eid = t.getAttribute('data-id');
