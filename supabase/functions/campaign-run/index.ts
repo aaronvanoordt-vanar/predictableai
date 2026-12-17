@@ -1006,11 +1006,11 @@ async function executeStep(ctx: Ctx, en: Json, campaign: Json, member: Json, ste
       return;
     }
     const auth = await apolloFor(ctx, en.user_id);
-    if (!auth) throw new StepError("Email no está conectado: conecta tu cuenta de Apollo.", "hold");
+    if (!auth) throw new StepError("Esta campaña envía los emails con Apollo: conecta tu cuenta de Apollo en Buscar → Base de datos.", "hold");
     // La key compartida de la beta es OTRA cuenta de Apollo: enviar con ella
     // mandaría el correo desde el buzón del dueño de la plataforma, a nombre
     // de otra persona. El paso espera a que el usuario conecte su Apollo.
-    if (auth.mode === "platform") throw new StepError("Email no está conectado: conecta tu cuenta de Apollo para enviar desde tu buzón.", "hold");
+    if (auth.mode === "platform") throw new StepError("Esta campaña envía los emails con Apollo: conecta tu propia cuenta de Apollo en Buscar → Base de datos (la base integrada de Predictable no envía correo).", "hold");
     let sent: ApolloSendResult;
     try {
       sent = await sendApolloEmail(db, auth, member, sender, subject, bodyText);
