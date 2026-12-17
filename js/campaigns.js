@@ -608,14 +608,16 @@
    */
   function emailState() {
     if (state.status === undefined) return { state: 'loading' };
-    // Buzones propios (js/email-mailboxes.js) elegidos para el canal.
-    // Desde el 2026-11-23 el email sale SOLO de los buzones propios (Apollo
-    // es base de datos de Buscar, ya no remitente).
+    // Buzones propios (js/email-mailboxes.js) o, desde el 2026-12-17, el
+    // Apollo PROPIO del usuario (cuentas de Microsoft que no se pueden
+    // conectar aquí por sus políticas). La base integrada nunca cuenta.
     var mbx = global.EmailMailboxes;
     if (mbx && mbx.activeForChannel()) {
       var n = mbx.connected().length;
       return { state: 'connected', detail: n + (n === 1 ? ' buzón propio' : ' buzones propios') };
     }
+    var ap = apolloEmailState();
+    if (ap.state === 'connected') return { state: 'connected', detail: 'Apollo · ' + ap.detail };
     return { state: 'disconnected' };
   }
   /** Estado de la cuenta de Apollo como remitente de email (sin mirar los buzones propios). */
@@ -1021,8 +1023,18 @@
     var flow = L.normalize(draft.flow);
     var sender = Object.assign({}, draft.sender || {});
     var hasEmailStep = L.actions(flow).some(function (a) { return a.channel === 'email'; });
-    // Los emails salen solo de los buzones propios (2026-11-23).
-    if (!asDraft && hasEmailStep && !(global.EmailMailboxes && global.EmailMailboxes.connected().length)) throw new Error('La cadencia tiene emails: conecta tu correo laboral en Canales → Email.');
+    // Los emails salen de los buzones propios o, si la campaña lo eligió, del
+    // Apollo propio del usuario (sender.email_sender, 2026-12-17).
+    var viaApollo = sender.email_sender === 'apollo';
+    if (!asDraft && hasEmailStep && !viaApollo && !(global.EmailMailboxes && global.EmailMailboxes.connected().length)) throw new Error('La cadencia tiene emails: conecta tu correo laboral en Canales → Email (o elige enviar con Apollo).');
+    if (!asDraft && hasEmailStep && viaApollo) {
+      if (!isConn(state.apollo)) throw new Error('Esta campaña envía los emails con Apollo: conecta tu cuenta de Apollo en Buscar → Base de datos.');
+      if (!sender.email_account_id) {
+        var defAcc = defaultEmailAccount();
+        if (defAcc) { sender.email_account_id = defAcc.id; sender.email = defAcc.email || ''; }
+        else throw new Error('Tu cuenta de Apollo no tiene buzones para enviar: conecta uno en Apollo (Settings → Mailboxes).');
+      }
+    }
     if (pdSafe().saveSenderInfo) pdSafe().saveSenderInfo({ name: sender.name, role: sender.role, company: sender.company });
     var row = {
       user_id: uid,
@@ -1039,8 +1051,11 @@
       },
       sender: {
         name: sender.name || '', role: sender.role || '', company: sender.company || '', email_account_id: sender.email_account_id || '', email: sender.email || '',
-        // Buzones propios: '' = lo que diga el canal Email; mailbox_ids vacío = todos.
-        email_provider: 'mailboxes',
+        // Con qué salen los emails: 'apollo' (Apollo propio) o 'mailboxes'
+        // (buzones propios; mailbox_ids vacío = todos). email_provider queda
+        // como espejo legible; el motor solo lee email_sender.
+        email_sender: viaApollo ? 'apollo' : 'mailboxes',
+        email_provider: viaApollo ? 'apollo' : 'mailboxes',
         mailbox_ids: Array.isArray(sender.mailbox_ids) ? sender.mailbox_ids.map(String) : [],
       },
       flow: flow,
@@ -3154,13 +3169,14 @@
     return api;
   }
 
-  // Conectar Email = conectar el correo laboral (Gmail, Microsoft 365 o
-  // SMTP/IMAP, js/email-mailboxes.js). Apollo ya no envía emails (2026-11-23).
+  // Conectar Email: primero el correo laboral (Gmail, Microsoft 365 o
+  // SMTP/IMAP, js/email-mailboxes.js); desde el 2026-12-17 también los
+  // buzones del Apollo propio, para correos que no se pueden conectar aquí.
   function openEmailWizard(btn) {
     var mb = global.EmailMailboxes;
-    if (!mb) { toast('No se pudo cargar la conexión de correo. Recarga la página.', 'error'); return; }
+    if (!mb) return useApolloForEmail();
     return mb.load().then(function (S) {
-      if (!S || S.unavailable) { toast('Conectar tu correo todavía no está habilitado en tu cuenta.', 'error'); return; }
+      if (!S || S.unavailable) return useApolloForEmail();
       var api = openModal({ title: 'Conectar Email', width: 560 });
       var oauth = S.oauth || {};
       function done() { api.close(); render(); openChannelDetails('email'); }
@@ -3176,6 +3192,9 @@
       opt('Gmail / Google Workspace', oauth.gmail ? 'Inicia sesión con Google.' : 'Todavía no está habilitado: usa «Otro correo» con una contraseña de aplicación.', !!oauth.gmail, function (b) { return mb.connectOAuth('gmail', b, done); });
       opt('Microsoft 365 / Outlook', oauth.microsoft ? 'Inicia sesión con Microsoft.' : 'Todavía no está habilitado: usa «Otro correo» con una contraseña de aplicación.', !!oauth.microsoft, function (b) { return mb.connectOAuth('microsoft', b, done); });
       opt('Otro correo (SMTP / IMAP)', 'Zoho, Hostinger, GoDaddy, cPanel o el tuyo.', true, function () { api.close(); return mb.openSmtpWizard(function () { render(); openChannelDetails('email'); }); });
+      opt('Usar mi Apollo', isConn(state.apollo)
+        ? 'Envía con los buzones de la cuenta de Apollo que conectaste en Buscar. Útil si tu correo no se puede conectar aquí.'
+        : 'Para correos que no se pueden conectar aquí: conecta tu propia cuenta de Apollo en Buscar y envía con sus buzones.', true, function () { api.close(); return useApolloForEmail(); });
       api.body.appendChild(opts);
       api.setActions([{ label: 'Cancelar' }]);
     });
@@ -3951,14 +3970,82 @@
         { label: 'Cerrar' },
       ]);
     } else {
+      // Tarjeta «Apollo»: desde el 2026-12-17 una campaña puede volver a
+      // enviar con los buzones de SU Apollo (cuentas de Microsoft que no se
+      // pueden conectar aquí). Apollo se conecta y desconecta en Buscar, que
+      // es donde también es la base de datos: aquí solo se elige el buzón.
+      var ap = apolloSenderCard(api);
       if (global.EmailMailboxes) {
-        // Solo los buzones propios: Apollo se administra en Buscar (base de datos).
-        global.EmailMailboxes.renderSection(body, null, function () {
+        global.EmailMailboxes.renderSection(body, { node: ap }, function () {
           api.close(); render(); openChannelDetails('email');
         }, function () { api.close(); openSuppression(); });
+      } else {
+        body.appendChild(h('div', { class: 'emb' }, ap));
       }
       api.setActions([{ label: 'Cerrar' }]);
     }
+  }
+
+  /** Tarjeta «Apollo» del detalle del canal Email: estado y buzón de Apollo predeterminado. */
+  function apolloSenderCard(api) {
+    var es = apolloEmailState();
+    var acfg = (state.apollo && state.apollo.config) || {};
+    var ap = h('section', { class: 'emb-sec' });
+    var apHead = h('div', { class: 'emb-sec-head' });
+    var apTitle = h('h4', { text: 'Enviar con Apollo' });
+    apTitle.insertAdjacentHTML('beforeend', es.state === 'connected' ? pill('Conectado', 'green') : pill('Sin conectar', 'gray'));
+    apHead.appendChild(apTitle);
+    ap.appendChild(apHead);
+    if (es.state === 'connected') {
+      ap.appendChild(h('p', { class: 'emb-sub', text: 'Cuenta conectada: ' + (es.detail || '—') + (acfg.name ? ' (' + acfg.name + ')' : '') + (acfg.connected_at ? ' · desde ' + fmtDate(acfg.connected_at) : '') }));
+      ap.appendChild(h('p', { class: 'emb-sub', text: 'Úsalo si tu correo no se puede conectar aquí (por ejemplo, un Microsoft 365 con políticas de seguridad que lo bloquean). Cada campaña elige en su resumen si envía con tus buzones o con Apollo; los emails salen como mensajes individuales desde el buzón de Apollo que elijas.' }));
+    } else {
+      ap.appendChild(h('p', { class: 'emb-sub', text: 'Si tu correo no se puede conectar aquí (por ejemplo, un Microsoft 365 con políticas de seguridad que lo bloquean), puedes enviar con los buzones de tu propia cuenta de Apollo. Apollo se conecta en Buscar → Base de datos; al conectarlo, Buscar también usará tus créditos de Apollo en lugar de la base integrada.' }));
+    }
+    var accs = state.emailAccounts || [];
+    if (accs.length && es.state === 'connected') {
+      var defAcc = defaultEmailAccount();
+      var sel = h('select', { 'aria-label': 'Enviar desde' });
+      accs.forEach(function (a) { sel.appendChild(h('option', { value: String(a.id), text: a.email || a.id, selected: !!defAcc && String(defAcc.id) === String(a.id) })); });
+      var saveSel = h('button', { class: 'btn btn-ghost btn-sm', type: 'button', text: 'Guardar' });
+      saveSel.addEventListener('click', function () {
+        var r1 = btnLoading(saveSel, '⏳');
+        edgeFetch(FN_CHANNEL, { action: 'set_default_email_account', payload: { email_account_id: sel.value } }).then(function (r) {
+          r1();
+          state.apollo = (r && (r.account || r.apollo)) || state.apollo;
+          state.emailAccounts = null;
+          return loadEmailAccounts().then(function () {
+            toast('Las campañas con Apollo enviarán desde ' + (sel.options[sel.selectedIndex].text) + ' salvo que una campaña elija otro buzón.', 'success');
+            render(); api.close(); openChannelDetails('email');
+          });
+        }, function (e) { r1(); toast(e.message || 'No se pudo guardar el buzón.', 'error'); });
+      });
+      ap.appendChild(h('div', null, h('div', { class: 'pros-lbl', style: 'margin-bottom:6px', text: 'Buzón de Apollo predeterminado' }), h('div', { class: 'emb-inline' }, sel, saveSel)));
+    } else if (es.state === 'connected') {
+      ap.appendChild(h('p', { class: 'emb-sub', text: 'Apollo no reporta buzones en tu cuenta: conecta uno en Apollo (Settings → Mailboxes) para poder enviar con él.' }));
+    }
+    var apActs = h('div', { class: 'emb-acts' });
+    var b = h('button', { type: 'button', class: es.state === 'connected' ? 'btn btn-ghost btn-sm' : 'btn btn-primary btn-sm', text: es.state === 'connected' ? 'Administrar en Buscar' : 'Conectar Apollo en Buscar' });
+    b.addEventListener('click', function () {
+      api.close();
+      try { var r = connectApolloInSearch(); if (r && typeof r.catch === 'function') r.catch(function (e) { toast(errMsg(e), 'error'); }); } catch (e) { toast(errMsg(e), 'error'); }
+    });
+    apActs.appendChild(b);
+    ap.appendChild(apActs);
+    return ap;
+  }
+  // El canal Email no conecta Apollo: lo usa si ya está conectado en Buscar;
+  // si no, lleva a Buscar y abre ahí la conexión.
+  function useApolloForEmail() {
+    if (isConn(state.apollo)) return openChannelDetails('email');
+    return connectApolloInSearch();
+  }
+  function connectApolloInSearch() {
+    var P = global.prospecting;
+    if (P && typeof P.goTab === 'function') {
+      try { P.goTab('busqueda'); } catch (e) { /* sigue con el asistente */ }
+    }
+    return connectApollo();
   }
 
   // ── CSV de leads para LinkedIn (Custom Lead Fields) ──────────────────────
@@ -4053,7 +4140,11 @@
       defaultEmailAccount: def ? { id: def.id, email: def.email || '' } : null,
       channelConnected: channelConnected,
       usesMailboxes: function (sender) { return !!(global.EmailMailboxes && global.EmailMailboxes.campaignUsesMailboxes(sender)); },
-      mailboxPicker: function (sender, onChange) { return global.EmailMailboxes ? global.EmailMailboxes.builderPicker(sender, onChange) : null; },
+      mailboxPicker: function (sender, onChange) {
+        if (!global.EmailMailboxes) return null;
+        var ap = apolloEmailState();
+        return global.EmailMailboxes.builderPicker(sender, onChange, { available: ap.state === 'connected', detail: ap.detail || '' });
+      },
       channelLabel: function (k) { return CH[k] ? CH[k].label : k; },
       linkedinCampaigns: ownLinkedinCampaigns,
       openLinkedinDesigner: openLinkedinDesigner,

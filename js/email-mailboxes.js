@@ -1,9 +1,9 @@
 /**
  * js/email-mailboxes.js — buzones propios del canal Email (2026-10-17).
  *
- * El canal Email envía SOLO con los buzones propios del cliente (desde el
- * 2026-11-23 Apollo ya no es remitente: queda como base de datos de Buscar),
- * conectados a Predictable: Gmail y Microsoft 365 / Outlook por OAuth, o
+ * El canal Email envía por defecto con los buzones propios del cliente
+ * (desde el 2026-12-17 una campaña también puede elegir los buzones de su
+ * propio Apollo: builderPicker), conectados a Predictable: Gmail y Microsoft 365 / Outlook por OAuth, o
  * cualquier proveedor por SMTP (465) + IMAP (993). Este módulo pinta, dentro
  * del detalle del canal Email de Campañas:
  *   • la lista de buzones (estado, envíos de hoy / tope, warm-up) con sus
@@ -111,10 +111,10 @@
 
   function current() { return S; }
   function connected() { return (S && S.mailboxes || []).filter(function (m) { return m.status === 'connected'; }); }
-  // Desde el 2026-11-23 (decisión del dueño) el email sale SOLO desde los
-  // buzones propios del cliente: Apollo queda como base de datos de Buscar,
-  // ya no como remitente. Una configuración vieja con provider = 'apollo' se
-  // ignora (el servidor hace lo mismo en resolveEmailProvider).
+  // Los buzones propios son el remitente por defecto. Apollo (el propio del
+  // cliente) se elige por campaña con sender.email_sender (builderPicker); la
+  // preferencia vieja del canal (provider = 'apollo') se ignora, igual que en
+  // resolveEmailProvider.
   function provider() { return 'mailboxes'; }
   /** El canal Email está "conectado" si hay al menos un buzón propio conectado. */
   function activeForChannel() { return connected().length > 0; }
@@ -417,12 +417,14 @@
   }
 
   /**
-   * Sección completa dentro del detalle del canal Email (solo buzones
-   * propios; `_info` se ignora desde el 2026-11-23); `rerender` vuelve a
+   * Sección completa dentro del detalle del canal Email. `info.node` = la
+   * tarjeta «Apollo» que pinta js/campaigns.js (enviar con el Apollo propio,
+   * 2026-12-17), se agrega después de los buzones; `rerender` vuelve a
    * pintar el modal después de cada cambio; `onOpenSuppression` abre la
    * vista central «Bajas y exclusiones» de Campañas (js/suppression.js).
    */
-  function renderSection(container, _info, rerender, onOpenSuppression) {
+  function renderSection(container, info, rerender, onOpenSuppression) {
+    var apolloNode = (info && info.node) || null;
     if (!S) {
       container.appendChild(h('span', { class: 'pros-hint', text: 'Cargando buzones…' }));
       load().then(rerender);
@@ -431,6 +433,7 @@
     var wrap = h('div', { class: 'emb' });
     if (S.unavailable) {
       wrap.appendChild(h('div', { class: 'pros-hint', text: 'Enviar desde tus propios buzones (Gmail, Microsoft 365 o SMTP) todavía no está habilitado en tu cuenta.' }));
+      if (apolloNode) wrap.appendChild(apolloNode);
       container.appendChild(wrap);
       return;
     }
@@ -440,7 +443,7 @@
     var mbs = h('section', { class: 'emb-sec' });
     mbs.appendChild(h('div', { class: 'emb-sec-head' }, h('h4', { text: 'Mis buzones' })));
     mbs.appendChild(h('p', { class: 'emb-sub', text: S.mailboxes.length
-      ? 'Predictable reparte los envíos entre tus buzones, respeta el tope de cada uno y revisa respuestas y rebotes cada 5 minutos. No se miden aperturas (no hay píxel de seguimiento): la condición «¿abrió el email?» de la cadencia siempre va por la rama «No».'
+      ? 'Predictable reparte los envíos entre tus buzones, respeta el tope de cada uno y revisa respuestas y rebotes cada 5 minutos. Con buzones propios no se miden aperturas (no hay píxel de seguimiento): la condición «¿abrió el email?» de la cadencia solo funciona en campañas que envían con Apollo.'
       : 'Sin buzones todavía. Los emails de tus campañas y tus respuestas de la Bandeja salen de tu correo laboral: conecta los buzones desde los que quieres prospectar. Predictable reparte los envíos entre ellos, respeta el tope de cada uno y detecta respuestas y rebotes.' }));
     if (S.mailboxes.length) {
       var list = h('div', { class: 'emb-list' });
@@ -464,6 +467,9 @@
     if (!oauth.gmail || !oauth.microsoft) mbs.appendChild(h('p', { class: 'emb-sub', text: 'Gmail y Microsoft 365 se conectan con su inicio de sesión cuando la plataforma los habilite; mientras tanto puedes conectarlos por SMTP/IMAP con una contraseña de aplicación (Gmail: smtp.gmail.com / imap.gmail.com).' }));
     wrap.appendChild(mbs);
 
+    // ── 3. Apollo (lo pinta js/campaigns.js) ──
+    if (apolloNode) wrap.appendChild(apolloNode);
+
     // ── 4 y 5. Avanzado: entregabilidad y baja (plegados) ──
     if (S.mailboxes.length) {
       var hb = healthBlock(rerender);
@@ -476,36 +482,56 @@
 
   /**
    * Selector del resumen del asistente de campañas: con qué sale el email de
-   * ESTA campaña y desde qué buzones. Escribe en sender.email_provider /
-   * sender.mailbox_ids y llama onChange.
+   * ESTA campaña. Por defecto, los buzones propios; desde el 2026-12-17 la
+   * campaña también puede elegir los buzones de SU Apollo (cuentas de
+   * Microsoft que no se pueden conectar aquí por sus políticas). Escribe
+   * sender.email_sender ('mailboxes' | 'apollo') y sender.mailbox_ids, y
+   * llama onChange. `apollo` = { available, detail } (Apollo propio
+   * conectado, nunca la base integrada de la plataforma).
    */
-  function builderPicker(sender, onChange) {
+  function builderPicker(sender, onChange, apollo) {
     var wrap = h('div');
-    if (!S || S.unavailable || !S.mailboxes.length) return null;
-    sender.email_provider = 'mailboxes';
+    var hasBoxes = !!(S && !S.unavailable && S.mailboxes.length);
+    var apolloOk = !!(apollo && apollo.available);
+    if (!hasBoxes && !apolloOk && sender.email_sender !== 'apollo') return null;
+    if (sender.email_sender !== 'apollo' && sender.email_sender !== 'mailboxes') {
+      sender.email_sender = hasBoxes || !apolloOk ? 'mailboxes' : 'apollo';
+    }
+    if (apolloOk || sender.email_sender === 'apollo') {
+      var sel = h('select', { style: 'width:100%', 'aria-label': 'Enviar los emails con' });
+      [['mailboxes', hasBoxes ? 'Mis buzones (' + connected().length + ')' : 'Mis buzones (sin conectar)'],
+       ['apollo', 'Apollo' + (apolloOk ? (apollo.detail ? ' (' + apollo.detail + ')' : '') : ' (sin conectar)')]].forEach(function (o) {
+        var opt = h('option', { value: o[0], text: o[1] });
+        if (sender.email_sender === o[0]) opt.selected = true;
+        sel.appendChild(opt);
+      });
+      sel.addEventListener('change', function () {
+        sender.email_sender = sel.value;
+        if (sel.value === 'apollo') sender.mailbox_ids = [];
+        onChange();
+      });
+      wrap.appendChild(h('label', null, h('span', { class: 'pros-lbl', text: 'Enviar los emails con' }), sel));
+    }
+    if (sender.email_sender === 'apollo') return wrap;
+    if (!hasBoxes) return wrap;
     var boxes = h('div', { class: 'cmp-check', style: 'margin-top:6px' });
     wrap.appendChild(boxes);
-    function paintBoxes() {
-      boxes.innerHTML = '';
-      var chosen = Array.isArray(sender.mailbox_ids) ? sender.mailbox_ids.map(String) : [];
-      boxes.appendChild(h('span', { class: 'pros-hint', text: 'Buzones de esta campaña (ninguno marcado = todos los conectados):' }));
-      S.mailboxes.forEach(function (mb) {
-        var cb = h('input', { type: 'checkbox', value: mb.id });
-        cb.checked = chosen.indexOf(String(mb.id)) !== -1;
-        cb.addEventListener('change', function () {
-          var ids = Array.prototype.slice.call(boxes.querySelectorAll('input[type=checkbox]:checked')).map(function (x) { return x.value; });
-          sender.mailbox_ids = ids;
-          onChange();
-        });
-        boxes.appendChild(h('label', { style: 'display:flex;gap:8px;align-items:center' }, cb, h('span', { text: mb.email + (mb.status !== 'connected' ? ' (' + (STATUS[mb.status] || [mb.status])[0].toLowerCase() + ')' : '') })));
+    var chosen = Array.isArray(sender.mailbox_ids) ? sender.mailbox_ids.map(String) : [];
+    boxes.appendChild(h('span', { class: 'pros-hint', text: 'Buzones de esta campaña (ninguno marcado = todos los conectados):' }));
+    S.mailboxes.forEach(function (mb) {
+      var cb = h('input', { type: 'checkbox', value: mb.id });
+      cb.checked = chosen.indexOf(String(mb.id)) !== -1;
+      cb.addEventListener('change', function () {
+        sender.mailbox_ids = Array.prototype.slice.call(boxes.querySelectorAll('input[type=checkbox]:checked')).map(function (x) { return x.value; });
+        onChange();
       });
-    }
-    paintBoxes();
+      boxes.appendChild(h('label', { style: 'display:flex;gap:8px;align-items:center' }, cb, h('span', { text: mb.email + (mb.status !== 'connected' ? ' (' + (STATUS[mb.status] || [mb.status])[0].toLowerCase() + ')' : '') })));
+    });
     return wrap;
   }
 
-  /** Toda campaña envía por buzones propios (2026-11-23: Apollo ya no es remitente). */
-  function campaignUsesMailboxes() { return true; }
+  /** ¿Esta campaña envía por buzones propios? (no, si eligió Apollo). */
+  function campaignUsesMailboxes(sender) { return !(sender && sender.email_sender === 'apollo'); }
 
   global.EmailMailboxes = {
     init: init, load: load, current: current, connected: connected, provider: provider,

@@ -112,7 +112,7 @@ import * as liLimits from "../_shared/linkedin-limits.ts";
 import { activeBlock } from "../_shared/linkedin-limits.ts";
 import * as suppression from "../_shared/suppression.ts";
 import { canonicalLinkedinUrl } from "../_shared/dripify.ts";
-import { loadEmailSettings, MailboxError, sendViaMailboxes } from "../_shared/mailbox-send.ts";
+import { MailboxError, sendViaMailboxes } from "../_shared/mailbox-send.ts";
 import { resolveEmailProvider } from "../_shared/mailbox-rotation.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -510,9 +510,9 @@ function mailboxThreadOf(row: Json): Json {
 }
 
 /**
- * ¿La respuesta sale por un buzón propio? Sí si la conversación ya va por uno
- * (el último email con el lead es de provider 'mailbox'), o si la campaña del
- * lead / la preferencia del canal eligieron buzones propios. Si no, Apollo.
+ * ¿La respuesta sale por un buzón propio? Sí, salvo que la conversación vaya
+ * por Apollo (último email con el lead de provider 'apollo', o su campaña
+ * eligió Apollo) y el usuario tenga su propio Apollo conectado.
  */
 async function emailRoute(db: SupabaseClient, userId: string, member: Json, replyTo: Json | null): Promise<{ mailbox: boolean; thread: Json | null }> {
   if (replyTo?.mailbox) return { mailbox: true, thread: replyTo.mailbox };
@@ -521,15 +521,19 @@ async function emailRoute(db: SupabaseClient, userId: string, member: Json, repl
     .eq("user_id", userId).eq("member_id", member.id).eq("channel", "email")
     .order("sent_at", { ascending: false }).limit(1).maybeSingle();
   if (last?.provider === "mailbox") return { mailbox: true, thread: mailboxThreadOf(last) };
-  // Un hilo que empezó por Apollo también se responde desde los buzones propios
-  // (2026-11-23: Apollo ya no envía correo).
+  // Un hilo que va por Apollo (campaña que eligió Apollo, 2026-12-17) se
+  // responde por Apollo si el usuario sigue con SU Apollo conectado; si no,
+  // desde los buzones propios (la key compartida nunca envía correo).
   const en = await latestEnrollment(db, userId, member.id);
   let sender: Json = null;
   if (en?.campaign_id) {
     const { data: camp } = await db.from("campaigns").select("sender").eq("id", en.campaign_id).maybeSingle();
     sender = camp?.sender ?? null;
   }
-  return { mailbox: resolveEmailProvider(sender, await loadEmailSettings(db, userId)) === "mailboxes", thread: null };
+  const wantsApollo = last?.provider === "apollo" || resolveEmailProvider(sender, null) === "apollo";
+  if (!wantsApollo) return { mailbox: true, thread: null };
+  const own = await apolloAuth.resolveApolloAuth(db, userId).then((a) => !!a && a.mode !== "platform", () => false);
+  return { mailbox: !own, thread: null };
 }
 
 async function sendEmailFromMailbox(db: SupabaseClient, userId: string, member: Json, text: string, subjectIn: string, thread: Json | null, replyTo: Json | null): Promise<Json> {
