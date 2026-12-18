@@ -58,11 +58,12 @@ Deno.test("followUpOf: tu mensaje sin respuesta y sin cadencia que lo siga", () 
   const out = (at: string, extra = {}) => ({ direction: "out", channel: "linkedin", sent_at: at, status: "sent", ...extra });
   const inn = (at: string) => ({ direction: "in", channel: "linkedin", sent_at: at });
   const fu = S.followUpOf([out("2026-12-08T17:26:00Z")], lead, { now });
-  assertEquals(fu, { channel: "linkedin", last_at: "2026-12-08T17:26:00Z", days: 7, unanswered: 1 });
+  assertEquals(fu, { channel: "linkedin", last_at: "2026-12-08T17:26:00Z", days: 7, unanswered: 1, never_replied: true });
   // Respondió después: no.
   assertEquals(S.followUpOf([out("2026-12-08T10:00:00Z"), inn("2026-12-09T10:00:00Z")], lead, { now }), null);
   // Respondió y tú volviste a escribir: dos mensajes sin respuesta desde su última respuesta.
   assertEquals(S.followUpOf([inn("2026-12-01T10:00:00Z"), out("2026-12-02T10:00:00Z"), out("2026-12-10T10:00:00Z", { channel: "email" })], lead, { now })?.unanswered, 2);
+  assertEquals(S.followUpOf([inn("2026-12-01T10:00:00Z"), out("2026-12-02T10:00:00Z")], lead, { now })?.never_replied, false);
   // Una cadencia activa lo sigue, o ya hay reunión / dijo que no / sin lead: no.
   assertEquals(S.followUpOf([out("2026-12-08T10:00:00Z")], lead, { now, activeCadence: true }), null);
   assertEquals(S.followUpOf([out("2026-12-08T10:00:00Z")], { contact_status: "reunion_agendada" }, { now }), null);
