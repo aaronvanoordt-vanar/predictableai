@@ -1895,7 +1895,7 @@
         if (!usesMailboxes()) {
           mb.appendChild(h('div', { class: 'cb-lbl', style: picker ? 'margin-top:10px' : '', text: 'Enviar emails desde' }));
           mb.appendChild(mailboxSelect());
-          mb.appendChild(h('div', { class: 'cb-hint', style: 'margin-top:6px', text: 'Elige el buzón de Apollo que firma los emails de esta campaña. El predeterminado se cambia en Campañas → Email.' }));
+          mb.appendChild(h('div', { class: 'cb-hint', style: 'margin-top:6px', text: 'Elige el buzón de Apollo que firma los emails de esta campaña. El predeterminado se cambia en Canales → Email.' }));
         } else {
           mb.appendChild(h('div', { class: 'cb-hint', style: 'margin-top:6px', text: 'Los emails se reparten entre tus buzones respetando el tope diario de cada uno; los seguimientos salen del mismo buzón, en el mismo hilo.' }));
         }

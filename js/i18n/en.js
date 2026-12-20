@@ -8,6 +8,26 @@
  */
 window.I18N_DICTS = window.I18N_DICTS || {};
 window.I18N_DICTS.en = Object.assign(window.I18N_DICTS.en || {}, {
+  // Canal Email: enviar con el Apollo propio, en paralelo a los buzones (2026-12-17)
+  "Mis buzones ({0})": "My mailboxes ({0})",
+  "Mis buzones (sin conectar)": "My mailboxes (not connected)",
+  "Apollo ({0})": "Apollo ({0})",
+  "Apollo (sin conectar)": "Apollo (not connected)",
+  "Enviar con Apollo": "Send with Apollo",
+  "Úsalo si tu correo no se puede conectar aquí (por ejemplo, un Microsoft 365 con políticas de seguridad que lo bloquean). Cada campaña elige en su resumen si envía con tus buzones o con Apollo; los emails salen como mensajes individuales desde el buzón de Apollo que elijas.": "Use it if your email can't be connected here (for example, a Microsoft 365 account whose security policies block it). Each campaign chooses in its summary whether it sends with your mailboxes or with Apollo; emails go out as individual messages from the Apollo mailbox you choose.",
+  "Si tu correo no se puede conectar aquí (por ejemplo, un Microsoft 365 con políticas de seguridad que lo bloquean), puedes enviar con los buzones de tu propia cuenta de Apollo. Apollo se conecta en Buscar → Base de datos; al conectarlo, Buscar también usará tus créditos de Apollo en lugar de la base integrada.": "If your email can't be connected here (for example, a Microsoft 365 account whose security policies block it), you can send with the mailboxes of your own Apollo account. Apollo is connected in Search → Database; once connected, Search will also use your Apollo credits instead of the built-in database.",
+  "Las campañas con Apollo enviarán desde {0} salvo que una campaña elija otro buzón.": "Apollo campaigns will send from {0} unless a campaign picks another mailbox.",
+  "Buzón de Apollo predeterminado": "Default Apollo mailbox",
+  "Apollo no reporta buzones en tu cuenta: conecta uno en Apollo (Settings → Mailboxes) para poder enviar con él.": "Apollo reports no mailboxes in your account: connect one in Apollo (Settings → Mailboxes) to send with it.",
+  "Envía con los buzones de la cuenta de Apollo que conectaste en Buscar. Útil si tu correo no se puede conectar aquí.": "Sends with the mailboxes of the Apollo account you connected in Search. Useful if your email can't be connected here.",
+  "Para correos que no se pueden conectar aquí: conecta tu propia cuenta de Apollo en Buscar y envía con sus buzones.": "For emails that can't be connected here: connect your own Apollo account in Search and send with its mailboxes.",
+  "Apollo · {0}": "Apollo · {0}",
+  "La cadencia tiene emails: conecta tu correo laboral en Canales → Email (o elige enviar con Apollo).": "The cadence has emails: connect your work email in Channels → Email (or choose to send with Apollo).",
+  "Esta campaña envía los emails con Apollo: conecta tu cuenta de Apollo en Buscar → Base de datos.": "This campaign sends emails with Apollo: connect your Apollo account in Search → Database.",
+  "Tu cuenta de Apollo no tiene buzones para enviar: conecta uno en Apollo (Settings → Mailboxes).": "Your Apollo account has no mailboxes to send from: connect one in Apollo (Settings → Mailboxes).",
+  "Para enviar con Apollo conecta tu propia cuenta de Apollo en Buscar (Base de datos → Conectar Apollo), o envía desde tu correo laboral (Canales → Email).": "To send with Apollo, connect your own Apollo account in Search (Database → Connect Apollo), or send from your work email (Channels → Email).",
+  "Predictable reparte los envíos entre tus buzones, respeta el tope de cada uno y revisa respuestas y rebotes cada 5 minutos. Con buzones propios no se miden aperturas (no hay píxel de seguimiento): la condición «¿abrió el email?» de la cadencia solo funciona en campañas que envían con Apollo.": "Predictable spreads sends across your mailboxes, respects each one's cap and checks replies and bounces every 5 minutes. With your own mailboxes opens aren't measured (no tracking pixel): the cadence's “Opened the email?” condition only works in campaigns that send with Apollo.",
+  "Elige el buzón de Apollo que firma los emails de esta campaña. El predeterminado se cambia en Canales → Email.": "Choose the Apollo mailbox that signs this campaign's emails. The default is changed in Channels → Email.",
   // Listas — mover a otra lista y excluir los que ya están en otra (2026-12-08)
   "Mover a otra lista": "Move to another list",
   "Mover": "Move",

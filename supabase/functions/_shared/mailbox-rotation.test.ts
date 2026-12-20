@@ -93,11 +93,14 @@ Deno.test("usageFromSends: cuenta 24 h móviles y guarda el último envío", () 
 });
 
 
-Deno.test("resolveEmailProvider: siempre los buzones propios (Apollo ya no envía)", () => {
+Deno.test("resolveEmailProvider: buzones propios salvo que la campaña elija Apollo", () => {
   assertEquals(resolveEmailProvider(null, null), "mailboxes");
+  assertEquals(resolveEmailProvider({ email_sender: "apollo" }, null), "apollo");
+  assertEquals(resolveEmailProvider({ email_sender: "mailboxes" }, { provider: "apollo" }), "mailboxes");
+  // Lo guardado antes del 2026-11-23 no vuelve a Apollo solo.
+  assertEquals(resolveEmailProvider({ email_provider: "apollo" } as never, { provider: "apollo" }), "mailboxes");
   assertEquals(resolveEmailProvider({}, { provider: "apollo" }), "mailboxes");
-  assertEquals(resolveEmailProvider({ email_provider: "apollo" }, { provider: "mailboxes" }), "mailboxes");
-  assertEquals(resolveEmailProvider({ email_provider: "mailboxes" }, null), "mailboxes");
+  assertEquals(resolveEmailProvider({ email_sender: "otro" }, null), "mailboxes");
 });
 
 Deno.test("threadPlan: primer correo usa el asunto del paso; el seguimiento responde en el hilo", () => {

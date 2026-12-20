@@ -140,7 +140,7 @@
     // El proxy bloquea los endpoints de correo cuando la credencial es la key
     // compartida de la beta: ese buzón es de otra cuenta, no del usuario.
     if (d === 'apollo_account_required')
-      return 'Los emails salen de tu correo laboral: conéctalo en Canales → Email.';
+      return 'Para enviar con Apollo conecta tu propia cuenta de Apollo en Buscar (Base de datos → Conectar Apollo), o envía desde tu correo laboral (Canales → Email).';
     if (d === 'apollo_unavailable')
       return 'Apollo no está disponible ahora en Predictable, así que la búsqueda y el enriquecimiento no funcionan. Conecta tu propio Apollo en Buscar (Base de datos → Conectar Apollo) o avisa al equipo de Predictable.';
     if (d === 'apollo_key_rejected')

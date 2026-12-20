@@ -10,6 +10,26 @@
  */
 window.I18N_DICTS = window.I18N_DICTS || {};
 window.I18N_DICTS['pt-BR'] = {
+  // Canal Email: enviar con el Apollo propio, en paralelo a los buzones (2026-12-17)
+  "Mis buzones ({0})": "Minhas caixas ({0})",
+  "Mis buzones (sin conectar)": "Minhas caixas (não conectadas)",
+  "Apollo ({0})": "Apollo ({0})",
+  "Apollo (sin conectar)": "Apollo (não conectado)",
+  "Enviar con Apollo": "Enviar com Apollo",
+  "Úsalo si tu correo no se puede conectar aquí (por ejemplo, un Microsoft 365 con políticas de seguridad que lo bloquean). Cada campaña elige en su resumen si envía con tus buzones o con Apollo; los emails salen como mensajes individuales desde el buzón de Apollo que elijas.": "Use se o seu email não puder ser conectado aqui (por exemplo, um Microsoft 365 com políticas de segurança que o bloqueiam). Cada campanha escolhe no resumo se envia com suas caixas ou com o Apollo; os emails saem como mensagens individuais da caixa do Apollo que você escolher.",
+  "Si tu correo no se puede conectar aquí (por ejemplo, un Microsoft 365 con políticas de seguridad que lo bloquean), puedes enviar con los buzones de tu propia cuenta de Apollo. Apollo se conecta en Buscar → Base de datos; al conectarlo, Buscar también usará tus créditos de Apollo en lugar de la base integrada.": "Se o seu email não puder ser conectado aqui (por exemplo, um Microsoft 365 com políticas de segurança que o bloqueiam), você pode enviar com as caixas da sua própria conta do Apollo. O Apollo é conectado em Buscar → Base de dados; ao conectá-lo, Buscar também usará seus créditos do Apollo em vez da base integrada.",
+  "Las campañas con Apollo enviarán desde {0} salvo que una campaña elija otro buzón.": "As campanhas com Apollo vão enviar de {0}, a menos que uma campanha escolha outra caixa.",
+  "Buzón de Apollo predeterminado": "Caixa padrão do Apollo",
+  "Apollo no reporta buzones en tu cuenta: conecta uno en Apollo (Settings → Mailboxes) para poder enviar con él.": "O Apollo não informa caixas na sua conta: conecte uma no Apollo (Settings → Mailboxes) para poder enviar com ele.",
+  "Envía con los buzones de la cuenta de Apollo que conectaste en Buscar. Útil si tu correo no se puede conectar aquí.": "Envia com as caixas da conta do Apollo que você conectou em Buscar. Útil se o seu email não puder ser conectado aqui.",
+  "Para correos que no se pueden conectar aquí: conecta tu propia cuenta de Apollo en Buscar y envía con sus buzones.": "Para emails que não podem ser conectados aqui: conecte sua própria conta do Apollo em Buscar e envie com as caixas dela.",
+  "Apollo · {0}": "Apollo · {0}",
+  "La cadencia tiene emails: conecta tu correo laboral en Canales → Email (o elige enviar con Apollo).": "A cadência tem emails: conecte seu email corporativo em Canais → Email (ou escolha enviar com o Apollo).",
+  "Esta campaña envía los emails con Apollo: conecta tu cuenta de Apollo en Buscar → Base de datos.": "Esta campanha envia os emails com o Apollo: conecte sua conta do Apollo em Buscar → Base de dados.",
+  "Tu cuenta de Apollo no tiene buzones para enviar: conecta uno en Apollo (Settings → Mailboxes).": "Sua conta do Apollo não tem caixas para enviar: conecte uma no Apollo (Settings → Mailboxes).",
+  "Para enviar con Apollo conecta tu propia cuenta de Apollo en Buscar (Base de datos → Conectar Apollo), o envía desde tu correo laboral (Canales → Email).": "Para enviar com o Apollo, conecte sua própria conta do Apollo em Buscar (Base de dados → Conectar Apollo), ou envie do seu email corporativo (Canais → Email).",
+  "Predictable reparte los envíos entre tus buzones, respeta el tope de cada uno y revisa respuestas y rebotes cada 5 minutos. Con buzones propios no se miden aperturas (no hay píxel de seguimiento): la condición «¿abrió el email?» de la cadencia solo funciona en campañas que envían con Apollo.": "O Predictable distribui os envios entre suas caixas, respeita o limite de cada uma e verifica respostas e devoluções a cada 5 minutos. Com caixas próprias as aberturas não são medidas (não há pixel de rastreamento): a condição «Abriu o email?» da cadência só funciona em campanhas que enviam com o Apollo.",
+  "Elige el buzón de Apollo que firma los emails de esta campaña. El predeterminado se cambia en Canales → Email.": "Escolha a caixa do Apollo que assina os emails desta campanha. A padrão é alterada em Canais → Email.",
   // Listas — mover a otra lista y excluir los que ya están en otra (2026-12-08)
   "Mover a otra lista": "Mover para outra lista",
   "Mover": "Mover",
