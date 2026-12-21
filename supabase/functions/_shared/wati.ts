@@ -276,6 +276,44 @@ export function accountBlockMessage(code: string): string {
   return `Meta está bloqueando los envíos de tu número de WhatsApp (${code}).`;
 }
 
+/** `name_status` de Meta con el que el número ya puede enviar. */
+export const NAME_APPROVED_STATUSES = ["APPROVED", "AVAILABLE_WITHOUT_REVIEW"] as const;
+
+/**
+ * ¿La aprobación del nombre visible levanta el bloqueo 131037? (pura: deno test)
+ * Sí cuando el bloqueo guardado es 131037, todavía no se soltó por esta vía y
+ * la última lectura de Meta (`config.quality.name_status`, GET del número o
+ * webhook `phone_number_name_update`) dice que el nombre está aprobado.
+ * Antes el bloqueo solo lo levantaba un recibo de entrega, y la prueba de un
+ * envío cada 6 h dejaba a todos los leads retenidos horas después de que Meta
+ * ya había aprobado el nombre (2026-12-21).
+ */
+export function nameApprovalReleasesBlock(config: Json): boolean {
+  const b = config?.send_block;
+  if (String(b?.code ?? "") !== "131037" || b?.released) return false;
+  const st = String(config?.quality?.name_status ?? "").toUpperCase();
+  return (NAME_APPROVED_STATUSES as readonly string[]).includes(st);
+}
+
+/**
+ * El bloqueo ya soltado: vence su plazo para que la próxima corrida de
+ * campaign-run pruebe UN envío de inmediato (si entrega, el recibo lo borra y
+ * salen los demás; si Meta vuelve a responder 131037, el recibo sella uno
+ * nuevo). Pura: deno test.
+ */
+export function releasedAccountBlock(block: Json, reason: string, now: Date): Json {
+  return {
+    ...(block ?? {}),
+    at: new Date(now.getTime() - ACCOUNT_BLOCK_RETRY_MS).toISOString(),
+    released: reason,
+    released_at: now.toISOString(),
+  };
+}
+
+/** Motivo mientras se prueba el envío que confirma que Meta ya acepta el número. */
+export const ACCOUNT_BLOCK_PROBING_MESSAGE =
+  "Meta ya aprobó el nombre visible de tu número: se está probando un envío y, en cuanto se entregue, este lead sale solo.";
+
 /**
  * Bloqueo vigente guardado en `channel_accounts.config.send_block` (lo sella
  * wati-webhook al recibir la falla). Vigente = de hace menos de

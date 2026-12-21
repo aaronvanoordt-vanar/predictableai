@@ -27,6 +27,8 @@
  *      provider = 'meta' y lee el catálogo y la calidad del número.
  *  • set_quality_guard {enabled} → pausar (o no) las campañas si Meta pone la
  *      calidad del número en rojo (config.quality_guard; por defecto sí).
+ *  • release_send_block → «Meta ya aprobó el nombre visible»: suelta el
+ *      bloqueo 131037 (con Meta directo solo si Meta lo confirma).
  *  sync_templates, create_template, delete_template, set_daily_cap y
  *  verify_webhook actúan sobre la cuenta de WhatsApp activa (Meta o WATI).
  *  • apollo_auth_url   {redirect_uri} → {url}
@@ -1122,6 +1124,32 @@ Deno.serve(async (req) => {
       }
       const { data: row } = await db.from("channel_accounts").select("*").eq("id", acc.id).maybeSingle();
       return json({ account: publicRow(row), apollo: publicRow(row) }, 200, cors);
+    }
+
+    // «Meta ya aprobó mi nombre visible»: suelta el bloqueo 131037 y adelanta
+    // a los leads retenidos (la próxima corrida prueba UN envío; si entrega,
+    // salen los demás). Con Meta directo primero se relee el número: si Meta
+    // todavía no lo aprobó se dice, sin soltar nada. WATI no expone el estado
+    // del nombre, así que ahí se cree al usuario (es una sola prueba).
+    if (action === "release_send_block") {
+      let acc = await loadActiveWhatsApp(db, user.id);
+      if (!acc) return json({ error: "wati_not_connected" }, 428, cors);
+      if (acc.provider === "meta") {
+        try { acc = await whatsapp.syncMetaAccount(db, acc, { phone: true }); }
+        catch (e) { return json({ error: "Meta no respondió: " + whatsapp.humanError(e) }, 502, cors); }
+        if (acc.config?.phone_error) return json({ error: "Meta no respondió: " + acc.config.phone_error }, 502, cors);
+        const st = String(acc.config?.quality?.name_status ?? "").toUpperCase();
+        const approved = (wati.NAME_APPROVED_STATUSES as readonly string[]).includes(st);
+        if (!approved) {
+          return json({ error: `Meta todavía reporta el nombre visible como ${st || "sin estado"}. Cuando lo apruebe, los envíos se retoman solos.` }, 409, cors);
+        }
+        // syncMetaAccount ya lo soltó si era un 131037; cualquier otro bloqueo se suelta aquí.
+        if (acc.config?.send_block?.code && !acc.config.send_block.released) await whatsapp.releaseAccountBlock(db, acc, "user");
+      } else if (acc.config?.send_block?.code) {
+        await whatsapp.releaseAccountBlock(db, acc, "user");
+      }
+      const { data: row } = await db.from("channel_accounts").select("*").eq("id", acc.id).maybeSingle();
+      return json({ account: publicRow(row) }, 200, cors);
     }
 
     // Tope diario de envíos de WhatsApp (config.daily_cap). null = usar el de

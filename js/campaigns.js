@@ -724,7 +724,10 @@
     return {
       code: code,
       at: b.at || null,
-      title: code === '131037'
+      released: !!b.released,
+      title: b.released
+        ? 'Retomando los envíos: se está probando un WhatsApp antes de soltar el resto'
+        : code === '131037'
         ? 'Envíos retenidos: Meta aún no aprueba el nombre visible de tu número'
         : 'Envíos retenidos: Meta está bloqueando los envíos de tu número (' + code + ')',
     };
@@ -3343,8 +3346,20 @@
       note.appendChild(h('div', { text: block.code === '131037'
         ? 'Meta rechaza todo envío del número hasta aprobar su nombre visible. Revísalo en WhatsApp Manager → Números de teléfono → Nombre visible; si lo rechazaron, corrígelo ahí.'
         : 'Meta está rechazando los envíos del número. Revisa el estado del número en WhatsApp Manager.' }));
-      note.appendChild(h('div', { text: 'Tus campañas no pierden a ningún lead: quedan esperando en su paso de WhatsApp. Predictable prueba un envío cada 6 horas y, cuando Meta entregue uno, los demás salen solos.' }));
-      if (block.at) note.appendChild(h('div', { class: 'pros-cellsub', text: 'Último rechazo de Meta: ' + fmtDateTime(block.at) }));
+      note.appendChild(h('div', { text: block.released
+        ? 'Meta ya aprobó el nombre visible. Predictable envía un WhatsApp de prueba y, en cuanto Meta lo entregue, los demás leads retenidos salen solos en pocos minutos.'
+        : 'Tus campañas no pierden a ningún lead: quedan esperando en su paso de WhatsApp. Predictable revisa el nombre en Meta y prueba un envío cada 6 horas; cuando Meta entregue uno, los demás salen solos.' }));
+      if (block.at && !block.released) note.appendChild(h('div', { class: 'pros-cellsub', text: 'Último rechazo de Meta: ' + fmtDateTime(block.at) }));
+      if (!block.released) {
+        var relBtn = h('button', { type: 'button', class: 'btn btn-primary btn-sm', style: 'margin-top:6px', text: block.code === '131037' ? 'Meta ya lo aprobó: retomar envíos' : 'Ya lo resolví en Meta: retomar envíos' });
+        relBtn.addEventListener('click', guarded(function () {
+          return watiAction('release_send_block', {}, relBtn).then(function () {
+            toast('Listo: se prueba un envío en la próxima corrida (≤ 1 min) y, si Meta lo entrega, salen los demás.', 'success');
+            renderWhatsAppDetails(api);
+          });
+        }));
+        note.appendChild(relBtn);
+      }
       var heldLine = h('div', { class: 'pros-cellsub' });
       note.appendChild(heldLine);
       body.appendChild(note);
