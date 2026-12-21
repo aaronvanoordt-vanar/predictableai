@@ -1,6 +1,6 @@
 # Plan: creador de campañas v2 (cadencia gráfica con condiciones)
 
-Estado: **plan aprobado el 2026-09-02. Entrega 1 implementada en el PR #173** (modelo + motor + IA por paso + estado de email). **Entrega 2 implementada** (builder gráfico `js/campaign-builder.js`, `generate-campaign`, detalle con contadores y bandeja de revisión, `campaign_steps` eliminada); ver la sección "Campañas v2 · Entrega 2" de `docs/OMNICANAL.md`. Complementa a `docs/OMNICANAL.md` (modelo, motor, WATI, Apollo, Dripify), que sigue siendo la referencia de las integraciones.
+Estado: **plan aprobado el 2026-09-02. Entrega 1 implementada en el PR #173** (modelo + motor + IA por paso + estado de email). **Entrega 2 implementada** (builder gráfico `js/campaign-builder.js`, `generate-campaign`, detalle con contadores y bandeja de revisión, `campaign_steps` eliminada); ver la sección "Campañas v2 · Entrega 2" de `docs/OMNICANAL.md`. Complementa a `docs/OMNICANAL.md` (modelo, motor, WhatsApp, Apollo, Dripify), que sigue siendo la referencia de las integraciones.
 
 ## 1. Por qué
 
@@ -11,7 +11,7 @@ El creador actual (`js/campaigns.js`, `renderEditor` + `renderStepRow`) es funci
 - La espera se mide **desde el enrolamiento**, no desde el paso anterior. Nadie lo intuye; Apollo y Dripify miden desde el paso anterior.
 - La "condición" de un paso es un filtro que lo omite, no una bifurcación. No existe "si no aceptó la conexión, entonces…".
 - "Mensaje IA personalizado" es **un solo texto por canal por lead** (`outreach.email_subject/body`, `whatsapp_followup`, `linkedin_message`). Dos pasos IA de email mandarían el mismo email.
-- El motor no detecta respuestas ni aperturas de **email** (solo WhatsApp por webhook de WATI y LinkedIn por sync de Dripify). "Solo si no respondió" es ciego al email.
+- El motor no detecta respuestas ni aperturas de **email** (solo WhatsApp por webhook y LinkedIn por sync de Dripify). "Solo si no respondió" es ciego al email.
 - Crear, activar y enrolar son tres momentos separados en tres lugares distintos.
 
 Referencias estudiadas (2026-09-02): el builder de Apollo (cuatro puntos de partida: IA / plantilla / clonar / desde cero; lista vertical; "espera X días después del paso anterior"; A/B por paso; opener IA con respaldo; reglas de parada a nivel secuencia; crear ≠ activar) y el de Dripify (lienzo tipo diagrama; acciones y condiciones con ramas Sí/No: *If connected*, *If viewed message*, *If email is available*, *If open profile*; esperas como nodos; no se lanza con ramas abiertas; una respuesta pausa al lead). La secuencia propia "WhatsApp + LinkedIn · Founder/CEO" en Apollo ya usa corte por señal, tier de cuenta y variantes A/B: nada de eso cabe hoy.
@@ -140,7 +140,7 @@ Tamaño: motor ~400 líneas nuevas/cambiadas, migración ~150, flow compartido ~
 - Entre tarjetas hay un "+" que abre el selector: WhatsApp, Email, LinkedIn, **Condición**.
 - La condición es una tarjeta con forma de rombo y dos columnas debajo, **Sí** y **No**, cada una con su propia mini línea y su "+", y una línea que vuelve a juntarse al final. La condición se elige de las seis de §2 con su explicación de una línea; las que no aplican (sin Dripify → `linkedin_connected`, sin Apollo → `email_opened`) aparecen deshabilitadas con el motivo.
 - Al seleccionar una tarjeta se abre un panel lateral (bottom sheet en móvil) con sus ajustes: canal, espera, contenido (modo, ángulo, instrucciones, plantilla, campaña de Dripify). Mover arriba/abajo con flechas; eliminar con confirmación si tiene mensajes.
-- Validación en vivo con insignias rojas en la tarjeta (falta campaña de Dripify, WATI sin conectar, texto vacío). El botón "Siguiente" se desactiva mientras haya errores.
+- Validación en vivo con insignias rojas en la tarjeta (falta campaña de Dripify, WhatsApp sin conectar, texto vacío). El botón "Siguiente" se desactiva mientras haya errores.
 - Tarjeta final fija, no editable: "La cadencia se detiene cuando el lead responde por cualquier canal, se da de baja o lo detienes tú."
 
 **Paso 3 · Mensajes**. Una fila por acción con: tres tarjetas de modo (*IA personalizada* recomendada, *Mi texto*, *Plantilla de WhatsApp* solo en WA), ángulo e instrucciones si es IA, editor si es texto propio, y **vista previa** con un selector de lead de muestra y "Generar muestra (3 créditos)". En WhatsApp IA/texto propio: aviso de ventana de 24 h. En LinkedIn: sub-pasos informativos de Dripify y el botón del CSV. Casilla "Revisar cada mensaje IA antes de enviarlo" (`review_required`).

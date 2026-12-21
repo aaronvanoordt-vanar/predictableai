@@ -1,14 +1,13 @@
 # WhatsApp directo con Meta (Tech Provider, Embedded Signup v4)
 
 Estado: **construido, apagado hasta que el dueño configure la app de Meta** (2026-10-17).
-Sin los secrets de abajo, la opción de Meta no aparece y todo sigue como hoy con WATI.
+Sin los secrets de abajo no se puede conectar WhatsApp: desde el 2026-12-21 Meta directo es el único camino.
 
 Decisión del dueño (2026-10-17, `docs/DECISIONS.md` y `docs/ROADMAP_GTM_OS.md` §2):
 Predictable se vuelve Tech Provider de Meta. El cliente conecta su número desde
 un popup de Meta, sin intermediarios, y también puede conectar **el número que ya
-usa en la app de WhatsApp Business** (coexistencia). WATI queda como conector para
-quien ya lo tiene. Esto revierte la regla del 2026-09-02 («WhatsApp sale SOLO por
-WATI»); el código viejo de la Cloud API (`js/whatsapp-inbox.js`, `whatsapp-*`,
+usa en la app de WhatsApp Business** (coexistencia). Desde el 2026-12-21 es el
+único camino de WhatsApp (el conector anterior se eliminó del código); el código viejo de la Cloud API (`js/whatsapp-inbox.js`, `whatsapp-*`,
 tablas `whatsapp_*`) **no** se resucitó: todo vive en la arquitectura de canales actual.
 
 ---
@@ -164,26 +163,23 @@ POST meta_connect {code, redirect_uri, waba_id?, …, mode} ─▶ GET /oauth/ac
 
 ### Adaptador común (`_shared/whatsapp.ts`)
 
-| Pieza | Dónde vive | Proveedores |
-|---|---|---|
-| Qué cuenta envía | `pickWhatsAppAccount`: Meta conectada > WATI conectada | los dos |
-| Envío (plantilla, texto, archivo) | `sender(acc)` | Meta: `_shared/meta-whatsapp.ts` · WATI: `_shared/wati.ts` |
-| Política: plantillas muertas, fallas #132xxx, bloqueo #131037, variables, validación del borrador | `_shared/wati.ts` (reexportada) | los dos (son códigos de Meta) |
-| Recibos → evento de campaña, lead de vuelta al paso | `_shared/wati-receipts.ts#recordCampaignReceipt` | los dos |
-| Entrante del lead → bandeja, cadencias detenidas, baja, CRM | `_shared/whatsapp-inbound.ts#recordInbound` (`deno test` con base en memoria) | los dos (cada webhook solo traduce su evento) |
-| Catálogo y calidad de Meta | `syncMetaAccount` | Meta |
+| Pieza | Dónde vive |
+|---|---|
+| Qué cuenta envía | `pickWhatsAppAccount` / `loadWhatsAppAccount`: la cuenta de Meta conectada |
+| Envío (plantilla, texto, archivo) | `sender(acc)` → `_shared/meta-whatsapp.ts` |
+| Política: plantillas muertas, fallas #132xxx, bloqueo #131037, variables, validación del borrador, variantes del teléfono, medios | `_shared/whatsapp-policy.ts` (`deno test` en `whatsapp-policy.test.ts`) |
+| Recibos → evento de campaña, lead de vuelta al paso | `_shared/whatsapp-receipts.ts#recordCampaignReceipt` |
+| Entrante del lead → bandeja, cadencias detenidas, baja, CRM | `_shared/whatsapp-inbound.ts#recordInbound` (`deno test` con base en memoria; el webhook solo traduce su evento) |
+| Catálogo y calidad de Meta | `syncMetaAccount` |
 
-- Con Meta y WATI conectadas, **manda Meta**. La Bandeja contesta por el
-  proveedor por el que escribió el lead mientras siga conectado.
 - Meta devuelve el WAMID al enviar: es el `provider_message_id` del envío y de su
-  evento `sent`, y sus recibos llegan con ese mismo id. WATI sigue igual que antes,
-  con nuestro id local.
+  evento `sent`, y sus recibos llegan con ese mismo id.
 - Algunas fallas de Meta llegan en el mismo envío. Si es de la cuenta (#131037)
   o de la plantilla (#132xxx), el paso se **retiene** con el motivo, igual que
   cuando llega por recibo. No se marca como fallido.
 - Una plantilla con encabezado de imagen, video o documento se omite con
   motivo: Predictable aún no envía encabezados con archivo.
-- `campaign-run` no reconcilia recibos con Meta como lo hace con WATI: la Cloud
+- `campaign-run` no reconcilia recibos: la Cloud
   API no tiene endpoint para preguntar el estado de un mensaje, y Meta reintenta
   sus webhooks hasta 7 días.
 
@@ -196,7 +192,7 @@ recibos) o por el WABA (`entry.id`: plantillas, calidad, cuenta).
 
 | Campo | Qué hace |
 |---|---|
-| `messages.messages[]` | Entrante del lead. La misma regla que `wati-webhook`, en `_shared/whatsapp-inbound.ts#recordInbound`: va a la Bandeja, detiene la cadencia y pasa el CRM a `respondio`; con «Darse de baja», `baja` o `stop`, el lead queda dado de baja |
+| `messages.messages[]` | Entrante del lead. La regla vive en `_shared/whatsapp-inbound.ts#recordInbound`: va a la Bandeja, detiene la cadencia y pasa el CRM a `respondio`; con «Darse de baja», `baja` o `stop`, el lead queda dado de baja |
 | `messages.statuses[]` | Recibos. El estado de la fila solo avanza. Pasan por `recordCampaignReceipt` (bloqueo de cuenta / falla de plantilla) |
 | `smb_message_echoes` | Coexistencia: lo que escribiste desde la app. Entra como saliente `source: wa_app` |
 | `history` | Coexistencia: chats anteriores. Entran como `source: wa_history`, ya leídos y sin efectos |

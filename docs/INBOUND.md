@@ -28,7 +28,7 @@ Instalación en el sitio del cliente (el código exacto sale en Inbound → Siti
 4. Dedupe: el mismo email o teléfono en el mismo sitio en 24 h suma un envío al lead que ya existe.
 5. Enrutamiento (`routeLead`): primera regla que coincide (país o tamaño) → round robin entre el pool → dueño del sitio. El país sale del formulario o del prefijo del WhatsApp (+52, +57, +54 9, +56, +51, +55, +593…).
 6. Se crea el miembro en la lista «Inbound» **del SDR asignado** con `source.kind = 'inbound'` y la fila de `inbound_leads` con el consentimiento, la calificación y el motivo del enrutamiento.
-7. Después de responder: push al SDR, plantilla automática por su WATI si el sitio la tiene, y, si el sitio lo pide, enriquecimiento e investigación.
+7. Después de responder: push al SDR, plantilla automática por su WhatsApp (Meta) si el sitio la tiene, y, si el sitio lo pide, enriquecimiento e investigación.
 
 En el modo «solo WhatsApp» con pre-chat (por defecto) se piden nombre y WhatsApp antes de abrir `wa.me`: así el lead queda registrado y con cronómetro. Sin pre-chat el clic abre WhatsApp directo y solo se cuenta (no hay a quién atribuirlo).
 
@@ -37,7 +37,7 @@ En el modo «solo WhatsApp» con pre-chat (por defecto) se piden nombre y WhatsA
 - **El lead es del SDR asignado.** Todo Predictable está llaveado por `user_id`; guardarlo en la lista del SDR hace que sus Listas, Bandeja, Campañas y push funcionen sin reescribir RLS. El dueño del sitio ve todos los leads y las métricas de su equipo vía `inbound_leads`.
 - **Créditos del SDR asignado.** Enriquecer (`enrich-list`, mismas reglas: solo cobra con la cuenta de Apollo compartida y si encuentra) e investigar (`lead-research`, 3 créditos) cobran a quien recibe el lead. Sin saldo el lead entra igual.
 - **Solo admin/director reparte**, y solo a personas de la nómina de Equipo (`sales_team_members`, con la misma `company_name` en su perfil). La `company_name` sola no alcanza: cualquier SDR puede escribirla. Lo valida el trigger al guardar y `inbound_is_teammate` en cada envío; sin la nómina, los leads llegan solo al dueño.
-- **La respuesta automática no cuenta como primer contacto**: es la máquina. Sale por el WATI del SDR (no por el adaptador de la Cloud API de Meta, que está en construcción en otra sesión) y se guarda en `inbox_messages` con `payload.source = 'inbound_auto_reply'`.
+- **La respuesta automática no cuenta como primer contacto**: es la máquina. Sale por el WhatsApp del SDR conectado con Meta (adaptador `_shared/whatsapp.ts`; sin WhatsApp conectado o sin la plantilla en su catálogo, queda `skipped` con el motivo en `auto_reply`) y se guarda en `inbox_messages` con `payload.source = 'inbound_auto_reply'`.
 - **No se tocó el CHECK de `inbox_messages`** (`channel`/`provider`): la sesión de la Cloud API de Meta lo está cambiando y dos migraciones que redefinen la misma restricción se pisan. Por eso el aviso en la Bandeja es una franja propia (`inbound.inboxStrip()`) y el push sale directo desde `inbound-capture`, no por `push_outbox`.
 - **Calificación determinista**, gratis, contra el ICP declarado (país, tamaño, cargo/seniority, email corporativo). Sin criterios comparables dice «Sin datos de ICP»; nunca inventa.
 - **La página vive en «Conectar»**: `js/context-gate.js` tapa en el sidebar todo lo que queda entre la primera y la última página bloqueada, y Prospección/Ventas están en ese bloque. Un lead que escribe no espera a que el Contexto esté confirmado.

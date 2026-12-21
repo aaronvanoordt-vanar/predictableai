@@ -13,7 +13,7 @@ Fecha: 2026-10-17. Versión viva (con checklist) en Claude Docs: https://claude.
 | 1 | Waterfall enrichment (30+ proveedores, baratos primero, cobro solo si encuentra, proveedor guardado por dato) | Solo Apollo | Cascada en `enrich-list`: Apollo → FullEnrich/BetterContact → Prospeo, Lusha, Kaspr, ContactOut. `source_provider` por campo, cobro por dato encontrado. Normalizar teléfonos latinos (+52 1, +54 9, fijo/móvil, conmutador) | P0 |
 | 2 | Verificación de email antes de enviar | Estado de Apollo | ZeroBounce / MillionVerifier / Reoon como paso de la cascada | P0 |
 | 3 | Buzones propios, warm-up, dominios administrados, monitor de entregabilidad | Email sale por Apollo; Gmail solo lectura | Envío por Gmail/Outlook (OAuth) o SMTP, rotación, warm-up, monitor SPF/DKIM/DMARC, compra de dominios/buzones | P0 |
-| 4 | Número de WhatsApp nativo | Dependemos de WATI | Embedded signup propio (§2) | P0 |
+| 4 | Número de WhatsApp nativo | Dependíamos de un intermediario (2026-12-21: WATI se eliminó; WhatsApp va solo por Meta directo) | Embedded signup propio (§2) | P0 |
 | 5 | Columnas de IA en tablas tipo Clay | Investigación por lead fija | Columnas de IA en Listas: una pregunta respondida fila por fila | P1 |
 | 6 | Llamadas (número + minutos) | No existe | Dialer nativo + conectores (§3) | P1 |
 | 7 | LinkedIn nativo (envía, lee bandeja) | Dripify, solo lectura | API tipo Unipile/HeyReach. Riesgo de términos de LinkedIn | P1 |
@@ -31,12 +31,12 @@ Ya a la par: Bandeja (su Unibox), aprobación de mensajes, memoria de aprendizaj
 
 ## 2. WhatsApp propio (embedded signup)
 
-Decisión del dueño (2026-10-17): **Predictable se vuelve Tech Provider de Meta** con Embedded Signup **v4** (v2/v3 dejan de funcionar el 2026-10-15) y **coexistencia** (el cliente conecta el número que ya usa en la app de WhatsApp Business). WATI queda como conector para quien ya lo tiene. Revierte la decisión del 2026-09-02 (ver `docs/DECISIONS.md`).
+Decisión del dueño (2026-10-17): **Predictable se vuelve Tech Provider de Meta** con Embedded Signup **v4** (v2/v3 dejan de funcionar el 2026-10-15) y **coexistencia** (el cliente conecta el número que ya usa en la app de WhatsApp Business). Revierte la decisión del 2026-09-02 (ver `docs/DECISIONS.md`). Desde el 2026-12-21 es el único camino de WhatsApp.
 
 - Pasos humanos (solo el dueño): app de Meta a nombre de Vanar, verificación del negocio, App Review de `whatsapp_business_management` y `whatsapp_business_messaging`, configuración de Facebook Login for Business.
 - Flujo: popup de Meta → WABA + verificación del número → canje del código por token de negocio → registro del número → suscripción de webhooks.
 - El cliente paga los mensajes a Meta con su tarjeta. Límite de 10 altas / 7 días, 200 tras las verificaciones.
-- Portar lo aprendido en `_shared/wati.ts` (fallas de plantilla, bloqueos de cuenta, plantillas muertas) a un adaptador común.
+- Política de envío común (fallas de plantilla, bloqueos de cuenta, plantillas muertas) en `_shared/whatsapp-policy.ts`.
 - Monitor de calidad del número (quality rating, tier de mensajería, alerta antes de un bloqueo).
 - Alternativa descartada por ahora: multi-partner con un BSP (360dialog, Twilio, Infobip, Vonage).
 

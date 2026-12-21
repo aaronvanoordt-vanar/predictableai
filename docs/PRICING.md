@@ -129,7 +129,7 @@ Cada cuenta de prueba nos cuesta como máximo ~14 USD con email corporativo (pri
 | Coach de reuniones | Gong ~1.3–1.9k USD/usuario/año + plataforma | Avoma y Fireflies: 19–39 USD |
 
 - **Posicionamiento:** datos, campañas multicanal con IA, radar de señales y coach por 97 USD, lo que por separado sería Apollo + Lemlist + un coach.
-- **El punto débil:** el cliente paga aparte WATI Pro (45–60 USD; el plan Growth de WATI no sirve porque no tiene webhooks) y Dripify (59–79 USD). Se dice en la landing y en el modal de pago.
+- **El punto débil:** el cliente paga aparte los mensajes de WhatsApp a Meta (con su tarjeta, por mensaje entregado) y Dripify (59–79 USD) si usa LinkedIn por Dripify. Se dice en la landing y en el modal de pago.
 
 ## 6. Cómo funciona el cobro
 

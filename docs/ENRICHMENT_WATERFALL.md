@@ -89,7 +89,7 @@ Sin `ENRICH_EMAIL_VERIFIER`, se usa el verificador más barato que tenga secret.
 - **Conmutador** también es un número con extensión («ext. 214», «anexo») o uno que el proveedor marca como de la empresa (Apollo `work_hq`).
 - Nunca inventa: si el número no calza con el plan del país, `valid=false`.
 
-E.164 es compatible con lo que ya existía: `digits()` y `phoneKey()` de `_shared/wati.ts` quitan el `+` y siguen reconociendo `521…`/`549…` como el mismo contacto.
+E.164 es compatible con lo que ya existía: `digits()` y `phoneKey()` de `_shared/whatsapp-policy.ts` quitan el `+` y siguen reconociendo `521…`/`549…` como el mismo contacto.
 
 ## Pendiente
 

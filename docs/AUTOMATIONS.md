@@ -10,7 +10,7 @@ Reglas sin código **cuando → si → entonces**, con aprobación humana por de
 |---|---|
 | **Cuando** (disparador) | Señal nueva del Radar (al entregarse en el lote diario) · Lead nuevo en una lista · Respuesta positiva o negativa en la Bandeja · Campaña terminada sin respuesta · Reunión agendada (`reunion_agendada`) · Reunión tomada (`reunion_tomada`, también al cerrar el Meeting Coach) |
 | **Si** (filtros) | Detectores y puntaje mínimo · listas · campañas · canales y tipo de respuesta |
-| **Entonces** (acciones, en orden) | Buscar decisores de la empresa (cargo y seniority del ICP) · Agregar a una lista · Enriquecer · Investigar con IA · Enrolar en una campaña · Crear una tarea · Avisarme (push / WhatsApp) |
+| **Entonces** (acciones, en orden) | Buscar decisores de la empresa (cargo y seniority del ICP) · Agregar a una lista · Enriquecer · Investigar con IA · Enrolar en una campaña · Crear una tarea · Avisarme (push) |
 
 ## Piezas
 
@@ -21,7 +21,6 @@ Reglas sin código **cuando → si → entonces**, con aprobación humana por de
 | Motor | `supabase/functions/automation-run` (pg_cron cada minuto con la service role; el navegador lo llama al aprobar) |
 | UI | `js/automations.js` (página `automations`, sidebar en Prospección después de la Bandeja, badge `#nav-auto-badge`) |
 | Push reutilizable | `supabase/functions/_shared/push-devices.ts` (extraído de `push-send`) |
-| WhatsApp de la plataforma reutilizable | `sendPlatformTemplate` en `_shared/radar-notify.ts` |
 | Rastro para el aprendizaje | `learnAutomations` en `learning-loop` → `learning_insights` scope `automation_rule` |
 
 ## Cómo corre
@@ -44,7 +43,7 @@ Reglas sin código **cuando → si → entonces**, con aprobación humana por de
 | Enrolar | Inserta `campaign_enrollments` igual que `enrollMembers()` de `js/campaigns.js`. Solo campañas activas. Respeta la lista «No contactar» con el mismo criterio (`suppressedMembers`): quien está suprimido en todos los canales de la campaña no se enrola. Espera a que no quede enriquecimiento en cola | `campaign-run` (1 crédito por lead al primer envío) |
 | Agregar a una lista | Copia la fila (sin duplicar por person id, email o LinkedIn) | — |
 | Crear una tarea | `crm_tasks` del CRM (CRM → Tareas), una por lead o una para la cuenta de la señal; `external_source = 'automation'` + `external_id = '<ejecución>:<lead>'` y el índice único del CRM evitan duplicados al reintentar. No hay tabla de tareas propia | — |
-| Avisarme | Push con `_shared/push-devices.ts`; WhatsApp por el tenant de la plataforma con la plantilla `AUTOMATION_WATI_TEMPLATE` al número de Radar → Avisos (`profiles.radar_whatsapp_phone`). Un aviso que no sale nunca frena la ejecución | — |
+| Avisarme | Solo push con `_shared/push-devices.ts`. El aviso por WhatsApp se eliminó el 2026-12-21 junto con el número de la plataforma. Un aviso que no sale nunca frena la ejecución | — |
 
 El motor no cobra nada por su cuenta: todo pasa por `_shared/credits.ts` en la función que hace el trabajo.
 
@@ -65,4 +64,3 @@ Un lead creado por una automatización lleva `source.automation = { rule_id, run
 1. Aplicar `supabase/migrations/20261018180008_automations.sql`.
 2. `supabase functions deploy automation-run` (con JWT) y redesplegar `lead-research`, `push-send` (con `--no-verify-jwt`, como siempre), `radar-monitor` y `learning-loop` (cambió código compartido).
 3. Programar el cron (SQL al final de la migración).
-4. Opcional: crear en el tenant de WATI de la plataforma la plantilla del aviso y poner `AUTOMATION_WATI_TEMPLATE`. Sin ella, el aviso por WhatsApp queda en el registro como «no enviado».
