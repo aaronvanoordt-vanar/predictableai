@@ -720,6 +720,27 @@ function sendError(e: unknown, acc: Json, what: string, templateName: string | n
   return new StepError(msg, "fail");
 }
 
+/**
+ * Meta contesta el bloqueo de la CUENTA (131037) en el mismo envío: se sella
+ * `config.send_block` como hacía el webhook de WATI. Sin esto cada lead
+ * probaba por su cuenta cada 6 h, el botón «Meta ya lo aprobó» no tenía qué
+ * soltar y la aprobación del nombre nunca volvía a registrar el número.
+ */
+async function sealSendBlock(ctx: Ctx, acc: Json, err: unknown) {
+  const code = whatsapp.sendBlockCode(err);
+  if (!code) return;
+  const send_block = { code, detail: whatsapp.humanError(err).slice(0, 300), at: ctx.now.toISOString() };
+  acc.config = (await patchChannelConfig(ctx.db, acc.id, { send_block })) ?? { ...(acc.config ?? {}), send_block };
+  // Si Meta ya dice que el nombre está aprobado, se vuelve a registrar el
+  // número y se suelta para probar otro envío en la corrida siguiente.
+  if (acc.provider === "meta") {
+    try { await whatsapp.syncMetaAccount(ctx.db, acc, { phone: true }); }
+    catch (e) { console.error("[campaign-run] meta sync tras 131037:", (e as Error)?.message ?? e); }
+  }
+  // La prueba con el número recién registrado sale en la corrida siguiente.
+  ctx.watiProbed.add(acc.user_id);
+}
+
 async function completeEnrollment(ctx: Ctx, en: Json, detail: string) {
   await event(ctx, en, "system", "completed", { detail });
   await finish(ctx, en, { status: "completed", next_run_at: null, stop_reason: "Cadencia completada." });
@@ -941,6 +962,7 @@ async function executeStep(ctx: Ctx, en: Json, campaign: Json, member: Json, ste
         // para no volver a gastar plantillas en él (_shared/wa-reachability.ts).
         // El adaptador lanza también cuando WATI responde accepted:false.
         await waReach.learnFromFailure(db, en.user_id, phone, (e as Error)?.message, "send", member.id);
+        await sealSendBlock(ctx, acc, e);
         throw sendError(e, acc, "la plantilla", String(tpl.name));
       }
       templateName = String(tpl.name);
@@ -964,7 +986,7 @@ async function executeStep(ctx: Ctx, en: Json, campaign: Json, member: Json, ste
         // WATI: la fila se sigue guardando con nuestro id (como siempre); Meta
         // devuelve el WAMID al instante y es lo que traen sus recibos.
         if (acc.provider === "meta") { sentId = r.messageId; sentWamid = r.wamid; }
-      } catch (e) { throw sendError(e, acc, "el mensaje", null); }
+      } catch (e) { await sealSendBlock(ctx, acc, e); throw sendError(e, acc, "el mensaje", null); }
     }
 
     await db.from("inbox_messages").insert({

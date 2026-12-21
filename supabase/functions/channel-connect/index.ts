@@ -1143,8 +1143,13 @@ Deno.serve(async (req) => {
         if (!approved) {
           return json({ error: `Meta todavía reporta el nombre visible como ${st || "sin estado"}. Cuando lo apruebe, los envíos se retoman solos.` }, 409, cors);
         }
-        // syncMetaAccount ya lo soltó si era un 131037; cualquier otro bloqueo se suelta aquí.
-        if (acc.config?.send_block?.code && !acc.config.send_block.released) await whatsapp.releaseAccountBlock(db, acc, "user");
+        // Meta responde 131037 hasta que el número se vuelve a registrar con
+        // el nombre ya aprobado: se hace aquí siempre (el usuario lo pidió),
+        // haya o no un bloqueo guardado, y se despierta a los retenidos.
+        const rr = await whatsapp.reregisterMetaPhone(db, acc, true);
+        if (rr.error) return json({ error: "Meta no dejó volver a registrar tu número: " + rr.error }, 502, cors);
+        if (acc.config?.send_block?.code) await whatsapp.releaseAccountBlock(db, acc, "user");
+        await whatsapp.wakeAccountBlockHolds(db, user.id, "131037");
       } else if (acc.config?.send_block?.code) {
         await whatsapp.releaseAccountBlock(db, acc, "user");
       }

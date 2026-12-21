@@ -273,7 +273,14 @@ export async function syncMetaAccount(db: SupabaseClient, acc: Json, what: { tem
   acc.config = (await patchChannelConfig(db, acc.id, set)) ?? { ...(acc.config ?? {}), ...set };
   // Meta ya aprobó el nombre visible: el bloqueo 131037 se suelta ahora mismo
   // en vez de esperar a la prueba de cada 6 h.
-  if (wati.nameApprovalReleasesBlock(acc.config)) await releaseAccountBlock(db, acc, "name_approved");
+  // Como mucho una vez cada 6 h: si tras volver a registrar el número Meta
+  // sigue respondiendo 131037, no se quema un envío en cada corrida.
+  const lastRelease = Date.parse(acc.config?.name_release_at ?? "") || 0;
+  if (wati.nameApprovalReleasesBlock(acc.config) && Date.now() - lastRelease >= REREGISTER_MIN_MS) {
+    const name_release_at = new Date().toISOString();
+    acc.config = (await patchChannelConfig(db, acc.id, { name_release_at })) ?? { ...(acc.config ?? {}), name_release_at };
+    await releaseAccountBlock(db, acc, "name_approved");
+  }
   return acc;
 }
 
@@ -287,9 +294,39 @@ export async function syncMetaAccount(db: SupabaseClient, acc: Json, what: { tem
 export async function releaseAccountBlock(db: SupabaseClient, acc: Json, reason: string): Promise<void> {
   const block = acc.config?.send_block;
   if (!block?.code) return;
+  // El nombre de un número de Meta se aprueba DESPUÉS de registrarlo en la
+  // Cloud API (Predictable lo registra al conectar, cuando el nombre aún está
+  // en revisión). Hasta volver a registrarlo, Meta sigue respondiendo 131037
+  // a cada envío aunque WhatsApp Manager diga «aprobado» (2026-12-21).
+  if (acc.provider === "meta" && String(block.code) === "131037") await reregisterMetaPhone(db, acc);
   const send_block = wati.releasedAccountBlock(block, reason, new Date());
   acc.config = (await patchChannelConfig(db, acc.id, { send_block })) ?? { ...(acc.config ?? {}), send_block };
   await wakeAccountBlockHolds(db, acc.user_id, String(block.code));
+}
+
+/** Meta limita el registro (10 por número cada 72 h): como mucho uno cada 6 h. */
+export const REREGISTER_MIN_MS = 6 * 60 * 60 * 1000;
+
+/**
+ * Vuelve a registrar el número de Meta en la Cloud API con su PIN (POST
+ * /{phone_number_id}/register, idempotente): así toma el nombre visible
+ * aprobado. Guarda el resultado en `config.reregister` (hora y error) para
+ * verlo en Canales. Un número de coexistencia no se registra (vive en la app).
+ */
+export async function reregisterMetaPhone(db: SupabaseClient, acc: Json, force = false): Promise<{ ok: boolean; error: string | null }> {
+  if (acc?.provider !== "meta" || acc.config?.mode === "coexistence") return { ok: false, error: null };
+  const prev = acc.config?.reregister ?? {};
+  const last = Date.parse(prev.at ?? "") || 0;
+  if (!force && prev.ok && Date.now() - last < REREGISTER_MIN_MS) return { ok: true, error: null };
+  const creds = metaCreds(acc);
+  const pin = metaSecret(acc).pin;
+  if (!creds.token || !creds.phoneNumberId || !pin) return { ok: false, error: "Falta el token o el PIN del número: vuelve a conectar WhatsApp." };
+  let error: string | null = null;
+  try { await meta.registerPhone(creds.token, creds.phoneNumberId, pin); }
+  catch (e) { error = humanError(e); console.error("[whatsapp] reregister:", error); }
+  const reregister = { at: new Date().toISOString(), ok: !error, error };
+  acc.config = (await patchChannelConfig(db, acc.id, { reregister })) ?? { ...(acc.config ?? {}), reregister };
+  return { ok: !error, error };
 }
 
 /**

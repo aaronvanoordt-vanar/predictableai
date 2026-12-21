@@ -3371,6 +3371,29 @@
         }, function () {});
     }
 
+    // Leads retenidos por 131037 sin bloqueo guardado (Meta lo contestaba en
+    // el mismo envío y antes no se sellaba): se ofrece el mismo arreglo.
+    if (!block && waIsMeta()) {
+      var orphan = h('div', { class: 'pros-note-red', style: 'display:none' });
+      body.appendChild(orphan);
+      sb().from('campaign_enrollments').select('id', { count: 'exact', head: true })
+        .eq('status', 'active').ilike('error_detail', '%(131037)%')
+        .then(function (r) {
+          if (!r || r.error || !r.count) return;
+          orphan.style.display = '';
+          orphan.appendChild(h('b', { text: r.count === 1 ? '1 lead retenido: Meta rechazó el envío por el nombre visible (131037)' : r.count + ' leads retenidos: Meta rechazó el envío por el nombre visible (131037)' }));
+          orphan.appendChild(h('div', { text: 'Si Meta ya aprobó el nombre, falta volver a registrar el número en la API de WhatsApp para que lo tome. Predictable lo hace y reintenta a los leads.' }));
+          var fix = h('button', { type: 'button', class: 'btn btn-primary btn-sm', style: 'margin-top:6px', text: 'Meta ya lo aprobó: retomar envíos' });
+          fix.addEventListener('click', guarded(function () {
+            return watiAction('release_send_block', {}, fix).then(function () {
+              toast('Listo: se prueba un envío en la próxima corrida (≤ 1 min) y, si Meta lo entrega, salen los demás.', 'success');
+              renderWhatsAppDetails(api);
+            });
+          }));
+          orphan.appendChild(fix);
+        }, function () {});
+    }
+
     if (waIsMeta()) renderWhatsAppQuality(body, cfg, api);
 
     body.appendChild(h('div', {
