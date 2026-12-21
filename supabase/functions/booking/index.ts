@@ -712,8 +712,7 @@ async function settingsGet(ctx: Ctx, userId: string) {
     wa.loadWhatsAppAccount(ctx.db, userId),
     hostProfile(ctx, userId),
   ]);
-  // Plantillas de la cuenta con la que salen los recordatorios (Meta si está
-  // conectada, si no WATI: la misma regla que el adaptador común).
+  // Plantillas de la cuenta de Meta con la que salen los recordatorios.
   const templates = ((waAcc?.config?.templates?.all ?? []) as Json[])
     .filter((t) => wa.isTemplateApproved(t?.status) && !(waAcc?.provider === "meta" && wa.metaTemplateProblem(t)))
     .map((t) => ({ name: String(t.name), body: String(t.body ?? "").slice(0, 600), variables: wa.templateVariables(t.body) }));

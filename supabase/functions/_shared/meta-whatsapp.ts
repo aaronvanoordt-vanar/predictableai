@@ -8,10 +8,9 @@
  * (firma y lectura de los eventos), campaign-run e inbox-send (envíos) a
  * través del adaptador común `_shared/whatsapp.ts`.
  *
- * La política que ya probamos con WATI (plantillas muertas, fallas de
- * plantilla, bloqueos de la cuenta, variables) NO se reescribe aquí: vive en
- * `_shared/wati.ts` y el adaptador la reexporta para los dos proveedores —
- * son códigos y estados de Meta, no de WATI.
+ * La política (plantillas muertas, fallas de plantilla, bloqueos de la
+ * cuenta, variables) NO se reescribe aquí: vive en `_shared/whatsapp-policy.ts`
+ * y el adaptador la reexporta.
  *
  * Documentación leída el 2026-10-17 (developers.facebook.com/documentation/
  * business-messaging/whatsapp; última versión de la Graph API: v26.0):
@@ -31,7 +30,7 @@
  */
 
 import { sharedContactText } from "./shared-contact.ts";
-import * as policy from "./wati.ts";
+import * as policy from "./whatsapp-policy.ts";
 
 // deno-lint-ignore no-explicit-any
 export type Json = any;
@@ -68,7 +67,7 @@ export class MetaError extends Error {
 /**
  * Texto útil de un error de la Graph API: "(#131047) Re-engagement message —
  * <details>". Lo que importa para clasificar (bloqueo, plantilla) es el código
- * entre paréntesis, igual que en el detalle que manda WATI.
+ * entre paréntesis (así lo lee la política: accountBlockCode, templateFaultCode).
  */
 export function errorText(body: Json): string {
   const e = body?.error ?? body ?? {};
@@ -318,7 +317,7 @@ export async function requestSmbSync(token: string, phoneNumberId: string, syncT
 
 // ── Plantillas ──────────────────────────────────────────────────────────────
 
-/** Fila del catálogo con la MISMA forma que guarda WATI en config.templates.all. */
+/** Fila del catálogo tal como se guarda en config.templates.all. */
 export interface TemplateRow {
   id: string;
   name: string;
@@ -473,7 +472,7 @@ export async function sendText(creds: MetaCreds, to: string, text: string, reply
 
 /**
  * Reacción con emoji a un mensaje de la conversación (`emoji` "" la quita).
- * Es un mensaje más de la ventana de 24 h; la API de WATI no la permite.
+ * Es un mensaje más de la ventana de 24 h.
  */
 export async function sendReaction(creds: MetaCreds, to: string, targetWamid: string, emoji: string): Promise<SendOut> {
   const d = await graph(creds.token, "POST", `${creds.phoneNumberId}/messages`, {

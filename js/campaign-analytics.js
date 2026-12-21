@@ -8,7 +8,7 @@
  *   Enviados      → leads con al menos un envío que el proveedor no rechazó
  *                   (email, WhatsApp, mensaje o solicitud de LinkedIn). Un
  *                   `sent` cuyo provider_message_id tiene después un `failed`
- *                   (WATI #132001, rebote de Apollo…) NO cuenta: nunca llegó.
+ *                   (WhatsApp #132001, rebote de email…) NO cuenta: nunca llegó.
  *   Respondieron  → respondieron por cualquier canal (replied_at / `replied`).
  *   En visto      → enviados sin respuesta con una señal de lectura: WhatsApp
  *                   leído (`read`) o email abierto (`opened`).

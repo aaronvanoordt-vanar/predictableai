@@ -45,7 +45,7 @@
 
   var state = {
     loaded: false, loading: false, error: '',
-    me: null, profile: null, team: [], sites: [], leads: [], hits: {}, templates: [], wati: false,
+    me: null, profile: null, team: [], sites: [], leads: [], hits: {}, templates: [], whatsapp: false,
     tab: 'leads', filter: 'pending', period: 30, editing: null, draft: null, saving: false,
     busy: {}, lastAction: {}, focus: null,
   };
@@ -98,7 +98,7 @@
         client.from('inbound_sites').select('*').order('created_at', { ascending: true }),
         client.from('inbound_leads').select('*').gte('created_at', since).order('created_at', { ascending: false }).limit(1000),
         state.profile.company_name && isAdmin() ? loadRoster(client, state.profile.company_name) : Promise.resolve({ data: [] }),
-        client.from('channel_accounts').select('status, config').eq('provider', 'wati').maybeSingle(),
+        client.from('channel_accounts').select('status, config').eq('provider', 'meta').maybeSingle(),
       ]);
       if (res[0].error) {
         if (/inbound_sites/.test(res[0].error.message || '') || res[0].error.code === '42P01') throw new Error('Falta aplicar la migración 20261018180001_inbound.sql.');
@@ -108,7 +108,7 @@
       state.leads = res[1].data || [];
       state.team = (res[2].data || []).filter(function (p) { return p.id !== state.me.id; });
       var acc = res[3].data;
-      state.wati = !!(acc && acc.status === 'connected');
+      state.whatsapp = !!(acc && acc.status === 'connected');
       state.templates = ((acc && acc.config && acc.config.templates && acc.config.templates.all) || []).filter(function (t) {
         var s = String(t.status || '').toUpperCase();
         return s === 'APPROVED' || s === 'ACTIVE';
@@ -239,7 +239,7 @@
     var busy = !!state.busy[l.id];
     var html = '<div class="inb-actions">';
     if (pending(l)) {
-      if (l.phone && state.wati && state.templates.length && l.assignee_id === (state.me && state.me.id)) {
+      if (l.phone && state.whatsapp && state.templates.length && l.assignee_id === (state.me && state.me.id)) {
         html += '<select class="inb-sel" data-inb-tpl="' + esc(l.id) + '" aria-label="Plantilla de WhatsApp">' +
           state.templates.map(function (t) { return '<option value="' + esc(t.name) + '">' + esc(t.name) + '</option>'; }).join('') + '</select>' +
           '<button class="inb-btn primary" data-inb="send" data-id="' + esc(l.id) + '"' + (busy ? ' disabled' : '') + '>' + (busy ? 'Enviando…' : 'Enviar plantilla') + '</button>';
@@ -475,7 +475,7 @@
 
     html += '<div class="inb-sub">Al llegar un lead</div><div class="inb-grid">' +
       field('Lista donde se guarda', inp('list_name', d.list_name, ' maxlength="120"'), 'Se crea sola en las Listas de quien recibe el lead.') +
-      field('Respuesta automática por WhatsApp', state.wati
+      field('Respuesta automática por WhatsApp', state.whatsapp
         ? sel('auto_reply_template', d.auto_reply_template, [['', 'No enviar']].concat(state.templates.map(function (t) { return [t.name, t.name]; })))
         : '<div class="inb-muted">Conecta WhatsApp en Campañas para enviar una plantilla aprobada al instante.</div>',
         'Sale por el WhatsApp de quien recibe el lead. No cuenta como primer contacto.') +

@@ -9,7 +9,7 @@
  *    archivos). Los navegadores exigen un gesto del usuario antes de sonar,
  *    así que el AudioContext se desbloquea con el primer clic o tecla.
  *  - Con la pestaña oculta, el título lleva "(N)" hasta que vuelves.
- *  - No suena por lo que ya era viejo (sincronizar el historial de WATI
+ *  - No suena por lo que ya era viejo (sincronizar el historial de WhatsApp
  *    inserta mensajes antiguos), ni por lo ya leído, ni más de una vez cada
  *    pocos segundos, ni en dos pestañas de la app a la vez.
  *  - Se silencia con window.inboxAlert.setEnabled(false) (la Bandeja tiene

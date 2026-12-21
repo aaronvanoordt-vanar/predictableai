@@ -18,14 +18,14 @@
  *
  * Eventos (objeto whatsapp_business_account; cada uno trae el WABA y el
  * phone_number_id, que identifican la cuenta en channel_accounts):
- *  • messages → `messages[]`: mensaje ENTRANTE del lead. La MISMA regla que
- *      wati-webhook (_shared/whatsapp-inbound.ts#recordInbound): fila en la bandeja, enlace al lead por teléfono, la
+ *  • messages → `messages[]`: mensaje ENTRANTE del lead. La regla común
+ *      (_shared/whatsapp-inbound.ts#recordInbound): fila en la bandeja, enlace al lead por teléfono, la
  *      cadencia se detiene (replied) y el CRM pasa a `respondio`; "Darse de
  *      baja" / "baja" / "stop" → unsubscribed + `dado_de_baja`.
  *    `statuses[]`: recibos (sent/delivered/read/failed) de lo que mandamos.
- *      Avanzan el estado de la fila y pasan por recordCampaignReceipt (la
- *      MISMA regla que WATI: falla de cuenta o de plantilla → el lead vuelve
- *      al paso; solo un entregado/leído levanta el bloqueo).
+ *      Avanzan el estado de la fila y pasan por recordCampaignReceipt
+ *      (_shared/whatsapp-receipts.ts: falla de cuenta o de plantilla → el
+ *      lead vuelve al paso; un entregado/leído levanta el bloqueo).
  *  • smb_message_echoes (coexistencia) → lo que el cliente escribió desde la
  *      app de WhatsApp Business: saliente `source: "wa_app"`.
  *  • history (coexistencia) → chats de la app de los últimos meses: entran a
@@ -45,9 +45,9 @@
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.117.1";
 import * as meta from "../_shared/meta-whatsapp.ts";
 import * as whatsapp from "../_shared/whatsapp.ts";
-import { findMemberByPhone } from "../_shared/wati-history.ts";
+import { findMemberByPhone } from "../_shared/whatsapp-inbound.ts";
 import { patchChannelConfig } from "../_shared/channel-config.ts";
-import { clearAccountBlock, inboxStatusRank, recordCampaignReceipt } from "../_shared/wati-receipts.ts";
+import { clearAccountBlock, inboxStatusRank, recordCampaignReceipt } from "../_shared/whatsapp-receipts.ts";
 import { recordInbound } from "../_shared/whatsapp-inbound.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -135,7 +135,7 @@ async function maybeDiagnose(db: SupabaseClient, acc: Json) {
 
 // ── Entrante del lead ───────────────────────────────────────────────────────
 
-/** Mensaje ENTRANTE del lead: la regla común vive en _shared/whatsapp-inbound.ts (igual que WATI). */
+/** Mensaje ENTRANTE del lead: la regla común vive en _shared/whatsapp-inbound.ts. */
 async function handleInbound(db: SupabaseClient, acc: Json, m: meta.WaMessage) {
   const r = await recordInbound(db, acc, {
     provider: "meta",

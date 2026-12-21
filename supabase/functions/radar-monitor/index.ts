@@ -46,7 +46,7 @@
  *
  * Auth: Bearer <service role> (cron) o <user JWT>. Requiere APOLLO_API_KEY
  * (o Apollo del usuario), la key del motor de IA elegido y, opcionalmente,
- * GOOGLE_PLACES_API_KEY y RADAR_WATI_* (ver _shared/radar-notify.ts).
+ * GOOGLE_PLACES_API_KEY.
  */
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.117.1";
@@ -58,7 +58,6 @@ import { canonicalCountry, countryFit } from "../_shared/radar-geo.ts";
 import { KIND_META, maxCompaniesOf, signalFingerprint, type DetectorKind } from "../_shared/radar-plan.ts";
 import { scoreSignal } from "../_shared/radar-score.ts";
 import { TICK_ESTIMATE_MS, runTick, type Candidate, type DetectorRow } from "../_shared/radar-detectors.ts";
-import { notifyUserIfDue } from "../_shared/radar-notify.ts";
 
 const INVOCATION_BUDGET_MS = 115_000;   // holgura bajo el tope de ~150 s
 const STALE_MS = 6 * 60 * 1000;
@@ -359,7 +358,7 @@ Deno.serve(withLlmContext(async (req: Request) => {
 
   const started = Date.now();
   const remaining = () => INVOCATION_BUDGET_MS - (Date.now() - started);
-  const summary = { dm_batches: 0, ticks: 0, inserted: 0, notified: 0, notes: [] as string[] };
+  const summary = { dm_batches: 0, ticks: 0, inserted: 0, notes: [] as string[] };
   const touched = new Set<string>();
   let units = 0;
 
@@ -381,17 +380,6 @@ Deno.serve(withLlmContext(async (req: Request) => {
       summary.ticks++; summary.inserted += r.inserted; units++;
       touched.add(claimed.det.user_id);
       if (r.note) summary.notes.push(`${claimed.det.name}: ${r.note}`);
-    }
-
-    if (isCron) {
-      // Avisar también a quien tenga señales de invocaciones anteriores sin avisar.
-      const { data: pendingUsers } = await supa.from("radar_signals").select("user_id")
-        .eq("status", "new").is("notified_at", null).gte("score", 50).limit(200);
-      for (const r of (Array.isArray(pendingUsers) ? pendingUsers : [])) touched.add(r.user_id);
-      for (const uid of touched) {
-        if (remaining() < 5_000) break;
-        try { summary.notified += await notifyUserIfDue(supa, uid); } catch (e) { console.warn("[radar-monitor] notify:", (e as Error).message); }
-      }
     }
 
     // ¿Queda trabajo para este usuario? (el cliente lo usa para seguir llamando)

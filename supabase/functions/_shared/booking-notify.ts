@@ -3,10 +3,9 @@
  * (confirmación, recordatorios de 24 h y 1 h, respuesta a «reprogramar»).
  *
  * Es la ÚNICA puerta de salida de la agenda hacia WhatsApp y email. WhatsApp
- * sale por el adaptador común `_shared/whatsapp.ts` (Meta directo si el
- * usuario lo conectó, si no su WATI: la misma regla que las campañas) y el
- * email por su Apollo propio. La edge function `booking` no sabe qué
- * proveedor hay detrás.
+ * sale por el adaptador común `_shared/whatsapp.ts` (el WhatsApp del usuario
+ * conectado con Meta, la misma regla que las campañas) y el email por su
+ * Apollo propio.
  *
  * Nunca lanza: devuelve { ok, detail } para que el recordatorio deje
  * constancia de por qué no salió (sin canal conectado, plantilla sin aprobar,
@@ -56,7 +55,7 @@ export async function sendWhatsAppTemplate(db: Db, userId: string, input: {
   let r: wa.SendResult;
   try {
     r = await wa.sender(acc).sendTemplate({
-      phone, template: tpl, params: input.params, localId, broadcastName: `px_agenda_${input.kind}_${localId.slice(0, 8)}`,
+      phone, template: tpl, params: input.params, localId,
     });
   } catch (e) {
     return { ok: false, detail: "WhatsApp no aceptó la plantilla: " + wa.humanError(e) };

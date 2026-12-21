@@ -85,7 +85,7 @@ export interface ApolloAuth {
   /**
    * De quién es la credencial:
    *  • oauth    → token del usuario (app de partner de Apollo)
-   *  • user_key → master API key que el usuario pegó (como WATI/Dripify)
+   *  • user_key → master API key que el usuario pegó (como Dripify)
    *  • platform → APOLLO_API_KEY compartida de la beta: OTRA cuenta de Apollo,
    *               con sus propias listas y contactos. Nada de lo que el usuario
    *               ve en su Apollo existe aquí. Solo vale para buscar y

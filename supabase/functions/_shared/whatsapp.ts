@@ -1,28 +1,20 @@
 /**
- * _shared/whatsapp.ts — adaptador común de WhatsApp: Meta directo (Cloud API,
- * Embedded Signup) o WATI (2026-10-17).
- *
- * El motor (campaign-run), la Bandeja (inbox-send) y la pestaña de WhatsApp
- * (channel-connect) hablan con "el WhatsApp del usuario" a través de aquí, sin
- * saber qué proveedor hay detrás. Qué vive dónde:
+ * _shared/whatsapp.ts — adaptador de WhatsApp: Meta directo (Cloud API,
+ * Embedded Signup). El motor (campaign-run), la Bandeja (inbox-send) y la
+ * pestaña de WhatsApp (channel-connect) hablan con "el WhatsApp del usuario"
+ * a través de aquí. Qué vive dónde:
  *  • La POLÍTICA (plantillas muertas, fallas de plantilla #132xxx, bloqueos de
- *    la cuenta #131037…, variables, validación del borrador, teléfonos) es de
- *    Meta, no del proveedor: sigue en `_shared/wati.ts` —probada en
- *    producción y por `wati.test.ts`— y se reexporta aquí para los dos.
+ *    la cuenta #131037…, variables, validación del borrador, teléfonos) está en
+ *    `_shared/whatsapp-policy.ts` y se reexporta aquí.
  *  • Los recibos (entregado / leído / falló → evento de campaña, lead de
- *    vuelta al paso si la falla es de la cuenta o de la plantilla) siguen en
- *    `_shared/wati-receipts.ts#recordCampaignReceipt`, que ya es neutral: lo
- *    llaman wati-webhook y meta-whatsapp-webhook.
- *  • Lo que cambia por proveedor (cómo se manda una plantilla, un texto o un
- *    archivo, y qué id identifica al envío) está en `sender()`.
- *
- * Una cuenta = una fila de channel_accounts. Si el usuario tiene las dos
- * conectadas, manda Meta (`pickWhatsAppAccount`): es el camino nuevo y el que
- * conectó a propósito. Lo que llega por WATI se sigue guardando en la bandeja.
+ *    vuelta al paso si la falla es de la cuenta o de la plantilla) están en
+ *    `_shared/whatsapp-receipts.ts#recordCampaignReceipt`.
+ *  • El cliente de la Graph API es `_shared/meta-whatsapp.ts`; cómo se manda
+ *    una plantilla, un texto o un archivo está en `sender()`.
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.117.1";
-import * as wati from "./wati.ts";
+import * as waPolicy from "./whatsapp-policy.ts";
 import * as meta from "./meta-whatsapp.ts";
 import { patchChannelConfig } from "./channel-config.ts";
 
@@ -33,18 +25,14 @@ export {
   accountBlockCode, accountBlockMessage, activeAccountBlock, activeTemplateFault, digits, isTemplateApproved,
   isTemplateDead, mediaKindForMime, phoneKey, phoneVariants, SEND_FILE_MAX_BYTES, SEND_IMAGE_MAX_BYTES,
   templateFaultCode, templateFaultMessage, templateVariables, validateTemplateDraft,
-} from "./wati.ts";
+} from "./whatsapp-policy.ts";
 
-export type WhatsAppProvider = "wati" | "meta";
-export const WHATSAPP_PROVIDERS: WhatsAppProvider[] = ["meta", "wati"];
+export type WhatsAppProvider = "meta";
+export const WHATSAPP_PROVIDERS: WhatsAppProvider[] = ["meta"];
 
-/**
- * La cuenta de WhatsApp con la que se envía: Meta conectada, si no WATI
- * conectada, si no null (pura: deno test).
- */
+/** La cuenta de WhatsApp con la que se envía: la de Meta conectada, si no null (pura: deno test). */
 export function pickWhatsAppAccount(rows: Json[] | null | undefined): Json | null {
-  const list = (rows ?? []).filter((r) => r && r.status === "connected" && WHATSAPP_PROVIDERS.includes(r.provider));
-  return list.find((r) => r.provider === "meta") ?? list.find((r) => r.provider === "wati") ?? null;
+  return (rows ?? []).find((r) => r && r.status === "connected" && r.provider === "meta") ?? null;
 }
 
 /** Cuenta de WhatsApp activa del usuario (con secreto: solo service role). */
@@ -81,12 +69,13 @@ export function findTemplate(acc: Json, name: string): Json | null {
 /** Texto para el usuario, sea cual sea el proveedor que falló. */
 export function humanError(err: unknown): string {
   if (err instanceof meta.MetaError) return meta.humanError(err);
-  return wati.humanError(err);
+  if (err instanceof waPolicy.WhatsAppError) return err.message;
+  return (err as Error)?.message || String(err);
 }
 
 /** Estado HTTP del proveedor (0 si fue un corte de red u otro error). */
 export function errorStatus(err: unknown): number {
-  if (err instanceof meta.MetaError || err instanceof wati.WatiError) return err.status;
+  if (err instanceof meta.MetaError || err instanceof waPolicy.WhatsAppError) return err.status;
   return 0;
 }
 
@@ -95,8 +84,7 @@ export function errorStatus(err: unknown): number {
  * el paso en vez de darlo por fallido, para no quemar el envío del lead.
  */
 export function isAuthError(err: unknown): boolean {
-  if (err instanceof meta.MetaError) return err.status === 401 || err.code === 190;
-  return err instanceof wati.WatiError && err.status === 401;
+  return err instanceof meta.MetaError && (err.status === 401 || err.code === 190);
 }
 
 /** Falla del cliente (4xx): el envío no sale y no tiene sentido reintentarlo igual. */
@@ -107,11 +95,11 @@ export function isClientError(err: unknown): boolean {
 
 /**
  * ¿Hay que retener el paso por algo de la CUENTA que se arregla allá? Meta lo
- * contesta en el mismo envío (WATI lo avisa después, por webhook).
+ * contesta en el mismo envío (o después, en el recibo de falla).
  */
 export function sendBlockCode(err: unknown): string | null {
   if (!(err instanceof meta.MetaError)) return null;
-  return wati.accountBlockCode(err.message);
+  return waPolicy.accountBlockCode(err.message);
 }
 
 // ── Envíos ──────────────────────────────────────────────────────────────────
@@ -120,8 +108,7 @@ export interface TemplateSendInput {
   phone: string;
   template: Json;                    // fila del catálogo (config.templates.all)
   params: Record<string, string>;    // {{variable}} → valor del lead
-  localId: string;                   // nuestro id (WATI lo devuelve en el webhook)
-  broadcastName: string;             // solo WATI
+  localId: string;                   // nuestro id del envío
 }
 
 export interface SendResult {
@@ -140,11 +127,7 @@ export interface WhatsAppSender {
   sendTemplate(input: TemplateSendInput): Promise<SendResult>;
   sendText(phone: string, text: string, replyToWamid?: string): Promise<SendResult>;
   sendFile(phone: string, file: File, fileName: string, caption: string, voice: boolean): Promise<SendResult>;
-  /** ¿Reintentar con otra forma del número? (WATI: 404/5xx de conversación). */
-  retryOtherNumber(err: unknown): boolean;
 }
-
-class WatiSendRejected extends wati.WatiError {}
 
 /**
  * Por qué una plantilla de Meta no se puede enviar tal como está guardada
@@ -177,46 +160,19 @@ export function sender(acc: Json): WhatsAppSender {
         return { messageId: r.wamid, wamid: r.wamid, conversationId: null };
       },
       async sendFile(phone, file, fileName, caption, voice) {
-        const kind = wati.mediaKindForMime(file.type);
+        const kind = waPolicy.mediaKindForMime(file.type);
         const mediaId = await meta.uploadMedia(creds, file, fileName, file.type || "application/octet-stream");
         const r = await meta.sendMedia(creds, phone, kind, mediaId, { caption: caption || undefined, fileName, voice });
         return { messageId: r.wamid, wamid: r.wamid, conversationId: null, type: kind, mediaId };
       },
-      retryOtherNumber: () => false,
     };
   }
-  const creds: wati.WatiCreds = { endpoint: acc?.config?.endpoint, token: acc?.secret };
-  const channel = acc?.config?.channel || undefined;
-  return {
-    provider: "wati",
-    async sendTemplate(input) {
-      const r = await wati.sendTemplate(creds, {
-        templateName: String(input.template?.name ?? ""),
-        broadcastName: input.broadcastName,
-        phone: input.phone,
-        localMessageId: input.localId,
-        params: input.params,
-        channel,
-      });
-      if (!r.accepted) throw new WatiSendRejected("WATI rechazó el envío: " + (r.errors.join("; ") || "sin detalle"), 400);
-      return { messageId: input.localId, wamid: null, conversationId: null };
-    },
-    async sendText(phone, text, replyToWamid) {
-      const r = await wati.sendText(creds, phone, text, channel, replyToWamid);
-      if (!r.id) throw new wati.WatiError("WATI no confirmó el mensaje.", 502);
-      return { messageId: r.id, wamid: null, conversationId: r.conversationId };
-    },
-    async sendFile(phone, file, fileName, caption) {
-      const r = await wati.sendFile(creds, phone, file, fileName, caption || undefined, channel);
-      return { messageId: r.id || crypto.randomUUID(), wamid: null, conversationId: r.conversationId, type: r.type };
-    },
-    retryOtherNumber: (e) => e instanceof wati.WatiError && (e.status === 404 || e.status >= 500),
-  };
+  throw new Error("WhatsApp no está conectado con Meta.");
 }
 
 /**
  * WAMID al que se puede reaccionar desde la Bandeja, o null (pura: deno test).
- * Solo WhatsApp directo con Meta (la API de WATI no envía reacciones), solo
+ * Solo un mensaje de Meta, solo
  * un mensaje real ya guardado (no otra reacción) y con WAMID: el entrante lo
  * trae como id; el saliente, como id (Meta) o en payload.wamid.
  */
@@ -231,14 +187,14 @@ export function reactableWamid(row: Json): string | null {
 
 /** Nombre del proveedor para los textos de error ("WhatsApp no aceptó…" + detalle). */
 export function providerLabel(acc: Json): string {
-  return acc?.provider === "meta" ? "Meta" : "WATI";
+  return "Meta";
 }
 
 // ── Cuenta de Meta: catálogo y calidad ──────────────────────────────────────
 
 /**
  * Relee de Meta lo que la UI y el motor necesitan de una cuenta: el catálogo
- * de plantillas (`config.templates.all`, misma forma que el de WATI) y/o el
+ * de plantillas (`config.templates.all`) y/o el
  * número con su calidad y su tope (`config.quality`, `config.phone`). Escribe
  * solo esas claves con patchChannelConfig (nunca pisa send_block ni
  * template_faults). Cada parte falla por separado y deja su error a la vista.
@@ -276,7 +232,7 @@ export async function syncMetaAccount(db: SupabaseClient, acc: Json, what: { tem
   // Como mucho una vez cada 6 h: si tras volver a registrar el número Meta
   // sigue respondiendo 131037, no se quema un envío en cada corrida.
   const lastRelease = Date.parse(acc.config?.name_release_at ?? "") || 0;
-  if (wati.nameApprovalReleasesBlock(acc.config) && Date.now() - lastRelease >= REREGISTER_MIN_MS) {
+  if (waPolicy.nameApprovalReleasesBlock(acc.config) && Date.now() - lastRelease >= REREGISTER_MIN_MS) {
     const name_release_at = new Date().toISOString();
     acc.config = (await patchChannelConfig(db, acc.id, { name_release_at })) ?? { ...(acc.config ?? {}), name_release_at };
     await releaseAccountBlock(db, acc, "name_approved");
@@ -286,7 +242,7 @@ export async function syncMetaAccount(db: SupabaseClient, acc: Json, what: { tem
 
 /**
  * Suelta el bloqueo de cuenta (config.send_block): vence su plazo para que la
- * próxima corrida pruebe UN envío ya (wati.releasedAccountBlock) y adelanta a
+ * próxima corrida pruebe UN envío ya (waPolicy.releasedAccountBlock) y adelanta a
  * ahora a los leads retenidos por él. Lo usan la aprobación del nombre visible
  * que lee syncMetaAccount y el botón «Meta ya lo aprobó: reintentar» de
  * Canales (channel-connect `release_send_block`).
@@ -299,7 +255,7 @@ export async function releaseAccountBlock(db: SupabaseClient, acc: Json, reason:
   // en revisión). Hasta volver a registrarlo, Meta sigue respondiendo 131037
   // a cada envío aunque WhatsApp Manager diga «aprobado» (2026-12-21).
   if (acc.provider === "meta" && String(block.code) === "131037") await reregisterMetaPhone(db, acc);
-  const send_block = wati.releasedAccountBlock(block, reason, new Date());
+  const send_block = waPolicy.releasedAccountBlock(block, reason, new Date());
   acc.config = (await patchChannelConfig(db, acc.id, { send_block })) ?? { ...(acc.config ?? {}), send_block };
   await wakeAccountBlockHolds(db, acc.user_id, String(block.code));
 }

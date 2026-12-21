@@ -49,7 +49,7 @@ export const ACTION_TYPES = [
   "research",      // «Investigar con IA» — lead-research
   "enroll",        // enrolar en una campaña activa — campaign-run envía
   "create_task",   // una tarea por lead
-  "notify",        // aviso al usuario por push y/o WhatsApp
+  "notify",        // aviso al usuario por push
 ] as const;
 export type ActionType = typeof ACTION_TYPES[number];
 
@@ -181,12 +181,8 @@ function normalizeAction(raw: Json): { action: Action | null; error: string | nu
       if (!title) return { action: null, error: "«Crear una tarea»: escribe qué hay que hacer." };
       return { action: { type, config: { title, due_days: clampInt(c.due_days, 0, 30, 1) } }, error: null };
     }
-    case "notify": {
-      const push = c.push !== false;
-      const whatsapp = c.whatsapp === true;
-      if (!push && !whatsapp) return { action: null, error: "«Avisarme»: elige push, WhatsApp o ambos." };
-      return { action: { type, config: { push, whatsapp } }, error: null };
-    }
+    case "notify":
+      return { action: { type, config: { push: true } }, error: null };
   }
 }
 

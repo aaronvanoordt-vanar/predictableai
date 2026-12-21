@@ -21,7 +21,7 @@
  *         (si está fuera, next_run_at pasa al próximo inicio de ventana),
  *         tope diario del canal (si se alcanzó, se reintenta en una hora) y
  *         se ejecuta el canal:
- *           whatsapp  → Meta directo (Cloud API, Embedded Signup) o WATI,
+ *           whatsapp  → Meta directo (Cloud API, Embedded Signup),
  *                       por el adaptador _shared/whatsapp.ts: la plantilla
  *                       aprobada que eligió el paso o mensaje libre (solo con
  *                       sesión abierta: el lead escribió en las últimas 24 h).
@@ -92,12 +92,10 @@
  */
 
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.117.1";
-import * as wati from "../_shared/wati.ts";
+import * as waPolicy from "../_shared/whatsapp-policy.ts";
 import * as whatsapp from "../_shared/whatsapp.ts";
 import * as meta from "../_shared/meta-whatsapp.ts";
 import { patchChannelConfig } from "../_shared/channel-config.ts";
-import * as watiHistory from "../_shared/wati-history.ts";
-import { reconcileWatiReceipts } from "../_shared/wati-receipts.ts";
 import * as phoneLines from "../_shared/phone-lines.ts";
 import * as waReach from "../_shared/wa-reachability.ts";
 import * as dripify from "../_shared/dripify.ts";
@@ -128,7 +126,7 @@ const STALE_PROCESSING_MS = 10 * 60 * 1000;
 const WHATSAPP_SESSION_MS = 24 * 60 * 60 * 1000;
 // 1 crédito por LEAD que entra a una campaña, cobrado en su primer envío
 // real y una sola vez por enrolamiento: cubre todos sus envíos (el envío sale
-// por el WATI, Apollo o Dripify del cliente y no nos cuesta). Tarifario en
+// por el WhatsApp, el buzón o el LinkedIn del cliente y no nos cuesta). Tarifario en
 // _shared/credit-costs.ts (campaign_lead) ↔ js/credit-costs.js.
 const CAMPAIGN_LEAD_COST = CREDIT_COSTS.campaign_lead;
 // LinkedIn desde la cuenta propia: la plataforma paga Unipile por cuenta.
@@ -315,7 +313,7 @@ async function sendApolloEmail(db: SupabaseClient, auth: apolloAuth.ApolloAuth, 
 interface Ctx {
   db: SupabaseClient;
   now: Date;
-  watiByUser: Map<string, Json | null>;
+  whatsappByUser: Map<string, Json | null>;
   dripifyByUser: Map<string, Json | null>;
   dripifyCampaignsByUser: Map<string, dripify.DripifyCampaign[] | null>;
   unipileByUser: Map<string, Json[]>;
@@ -324,7 +322,7 @@ interface Ctx {
   gmailByUser: Map<string, { token: string; email: string } | null>;
   emailSettingsByUser: Map<string, EmailSettings>;
   sentToday: Map<string, number>; // `${user}:${channel}` → envíos en 24 h
-  watiProbed: Set<string>; // usuarios con bloqueo de cuenta vencido que ya mandaron su envío de prueba en esta corrida
+  blockProbed: Set<string>; // usuarios con bloqueo de cuenta vencido que ya mandaron su envío de prueba en esta corrida
   templateProbed: Set<string>; // `${user}:${plantilla}` con marca de falla vencida que ya mandó su envío de prueba
   campaignCache: Map<string, Json | null>;
   agendaByUser: Map<string, string | null>; // slug de la agenda activa (null = sin agenda)
@@ -414,13 +412,13 @@ async function emailSettingsFor(ctx: Ctx, userId: string): Promise<EmailSettings
 }
 
 /**
- * Cuenta de WhatsApp con la que sale el envío: Meta directo si está
- * conectada, si no WATI (_shared/whatsapp.ts#pickWhatsAppAccount).
+ * Cuenta de WhatsApp (Meta) con la que sale el envío
+ * (_shared/whatsapp.ts#pickWhatsAppAccount).
  */
 async function whatsappAccount(ctx: Ctx, userId: string): Promise<Json | null> {
-  if (ctx.watiByUser.has(userId)) return ctx.watiByUser.get(userId) ?? null;
+  if (ctx.whatsappByUser.has(userId)) return ctx.whatsappByUser.get(userId) ?? null;
   const acc = await whatsapp.loadWhatsAppAccount(ctx.db, userId);
-  ctx.watiByUser.set(userId, acc);
+  ctx.whatsappByUser.set(userId, acc);
   return acc;
 }
 
@@ -593,7 +591,7 @@ async function sentLast24h(ctx: Ctx, userId: string, channel: string): Promise<n
     .in("type", channel === "linkedin" ? ["sent", "queued"] : ["sent"])
     .gte("created_at", since);
   // Un envío que el proveedor después no pudo entregar (recibo `failed` con el
-  // id del mensaje, de wati-webhook) no cuenta para el tope: 50 saludos que
+  // id del mensaje, del webhook de Meta) no cuenta para el tope: 50 saludos que
   // Meta rechazó dejaban a los otros 50 leads esperando al día siguiente.
   const { count: undelivered } = await ctx.db
     .from("campaign_events")
@@ -703,7 +701,7 @@ class StepError extends Error {
 
 /**
  * Error de envío de WhatsApp → modo del paso. Credencial vencida = retener.
- * Meta contesta algunas fallas en el mismo envío (WATI las avisa después por
+ * Meta contesta algunas fallas en el mismo envío (otras llegan después por
  * webhook): una de la CUENTA (#131037…) o de la PLANTILLA (#132001…) retiene
  * el paso con el motivo, igual que el recibo de falla, en vez de quemarle el
  * envío al lead. El resto = fallar este paso y seguir con el siguiente canal.
@@ -712,17 +710,17 @@ function sendError(e: unknown, acc: Json, what: string, templateName: string | n
   const msg = `${whatsapp.providerLabel(acc)} no aceptó ${what}: ${whatsapp.humanError(e)}`;
   if (whatsapp.isAuthError(e)) return new StepError(msg, "hold");
   const block = whatsapp.sendBlockCode(e);
-  if (block) return new StepError(wati.accountBlockMessage(block), "hold");
+  if (block) return new StepError(waPolicy.accountBlockMessage(block), "hold");
   if (e instanceof meta.MetaError) {
-    const fault = wati.templateFaultCode(e.message);
-    if (fault && templateName) return new StepError(wati.templateFaultMessage(templateName, fault), "hold");
+    const fault = waPolicy.templateFaultCode(e.message);
+    if (fault && templateName) return new StepError(waPolicy.templateFaultMessage(templateName, fault), "hold");
   }
   return new StepError(msg, "fail");
 }
 
 /**
  * Meta contesta el bloqueo de la CUENTA (131037) en el mismo envío: se sella
- * `config.send_block` como hacía el webhook de WATI. Sin esto cada lead
+ * `config.send_block`, igual que el recibo de falla del webhook. Sin esto cada lead
  * probaba por su cuenta cada 6 h, el botón «Meta ya lo aprobó» no tenía qué
  * soltar y la aprobación del nombre nunca volvía a registrar el número.
  */
@@ -738,7 +736,7 @@ async function sealSendBlock(ctx: Ctx, acc: Json, err: unknown) {
     catch (e) { console.error("[campaign-run] meta sync tras 131037:", (e as Error)?.message ?? e); }
   }
   // La prueba con el número recién registrado sale en la corrida siguiente.
-  ctx.watiProbed.add(acc.user_id);
+  ctx.blockProbed.add(acc.user_id);
 }
 
 async function completeEnrollment(ctx: Ctx, en: Json, detail: string) {
@@ -840,7 +838,7 @@ async function executeStep(ctx: Ctx, en: Json, campaign: Json, member: Json, ste
   if (step.channel === "whatsapp") {
     const acc = await whatsappAccount(ctx, en.user_id);
     if (!acc) throw new StepError("WhatsApp no está conectado.", "hold");
-    const phone = wati.digits(member.phone);
+    const phone = waPolicy.digits(member.phone);
     if (!phone) throw new StepError("El lead no tiene teléfono revelado: se omite el WhatsApp y sigue con el siguiente paso.", "skip");
     // ¿Está en WhatsApp? (_shared/phone-lines.ts). Un fijo o el conmutador de
     // la empresa no recibe la plantilla, y un número que ya respondió #131026
@@ -849,20 +847,20 @@ async function executeStep(ctx: Ctx, en: Json, campaign: Json, member: Json, ste
     const reach = await waReach.reachForMember(db, en.user_id, member);
     if (!reach.send) throw new StepError(phoneLines.skipMessage(reach), "skip");
     // Meta está rechazando todo envío de la cuenta (nombre visible sin
-    // aprobar, lo sella wati-webhook): se retiene sin gastar un envío que va a
+    // aprobar, lo sella sealSendBlock o el webhook): se retiene sin gastar un envío que va a
     // fallar. Vencido el plazo, UN solo lead por corrida prueba de nuevo; si
     // entrega, el webhook levanta el bloqueo y el resto sale en las corridas
     // siguientes; si vuelve a fallar, el bloqueo se renueva.
-    const block = wati.activeAccountBlock(acc.config, ctx.now);
-    if (block) throw new StepError(wati.accountBlockMessage(block.code), "hold");
+    const block = waPolicy.activeAccountBlock(acc.config, ctx.now);
+    if (block) throw new StepError(waPolicy.accountBlockMessage(block.code), "hold");
     if (acc.config?.send_block?.code) {
-      if (ctx.watiProbed.has(en.user_id)) {
+      if (ctx.blockProbed.has(en.user_id)) {
         // Soltado porque Meta ya aprobó el nombre: el lead no espera 1 h por
         // gusto; el recibo de entrega de la prueba lo adelanta a ahora.
-        const msg = acc.config.send_block.released ? wati.ACCOUNT_BLOCK_PROBING_MESSAGE : wati.accountBlockMessage(String(acc.config.send_block.code));
+        const msg = acc.config.send_block.released ? waPolicy.ACCOUNT_BLOCK_PROBING_MESSAGE : waPolicy.accountBlockMessage(String(acc.config.send_block.code));
         throw new StepError(msg, "hold_short");
       }
-      ctx.watiProbed.add(en.user_id);
+      ctx.blockProbed.add(en.user_id);
     }
     // Número de Meta con la calidad en rojo (o restringido): se retiene la
     // campaña antes de que Meta lo bloquee (_shared/meta-whatsapp.ts,
@@ -898,7 +896,7 @@ async function executeStep(ctx: Ctx, en: Json, campaign: Json, member: Json, ste
       // (en vez de quedarse esperando 6 h tras 6 h y bloquear el email que
       // viene después). En revisión (PENDING): se espera, la aprobación suele
       // llegar en horas.
-      if (wati.isTemplateDead(tplStatus)) {
+      if (waPolicy.isTemplateDead(tplStatus)) {
         const why = /delet/i.test(tplStatus)
           ? "ya no existe en tu cuenta de WhatsApp"
           : /reject/i.test(tplStatus)
@@ -906,31 +904,29 @@ async function executeStep(ctx: Ctx, en: Json, campaign: Json, member: Json, ste
             : `quedó ${tplStatus} en Meta`;
         throw new StepError(`La plantilla "${tpl.name}" ${why}: se omite el WhatsApp. Edita la campaña y elige otra plantilla aprobada para este paso.`, "skip");
       }
-      if (!wati.isTemplateApproved(tplStatus)) {
+      if (!waPolicy.isTemplateApproved(tplStatus)) {
         throw new StepError(`La plantilla "${tpl.name}" aún no está aprobada por Meta (${tplStatus}).`, "hold");
       }
-      if (acc.provider === "meta") {
-        const problem = whatsapp.metaTemplateProblem(tpl);
-        if (problem) throw new StepError(problem + " Se omite el WhatsApp.", "skip");
-      }
+      const problem = whatsapp.metaTemplateProblem(tpl);
+      if (problem) throw new StepError(problem + " Se omite el WhatsApp.", "skip");
       // Meta rechazó esta plantilla en un envío reciente (#132001…) aunque el
-      // catálogo diga APPROVED (_shared/wati-receipts.ts la marca): no se
+      // catálogo diga APPROVED (_shared/whatsapp-receipts.ts la marca): no se
       // quema otro saludo. El lead espera con el motivo hasta que el usuario
       // elija otra plantilla para el paso. Vencida la marca, UN lead por
       // corrida la prueba: si se entrega, la marca se levanta.
-      const fault = wati.activeTemplateFault(acc.config, String(tpl.name), ctx.now);
-      if (fault) throw new StepError(wati.templateFaultMessage(String(tpl.name), fault.code), "hold");
+      const fault = waPolicy.activeTemplateFault(acc.config, String(tpl.name), ctx.now);
+      if (fault) throw new StepError(waPolicy.templateFaultMessage(String(tpl.name), fault.code), "hold");
       if (acc.config?.template_faults?.[tpl.name]?.code) {
         const key = `${en.user_id}:${tpl.name}`;
-        if (ctx.templateProbed.has(key)) throw new StepError(wati.templateFaultMessage(String(tpl.name), String(acc.config.template_faults[tpl.name].code)), "hold_short");
+        if (ctx.templateProbed.has(key)) throw new StepError(waPolicy.templateFaultMessage(String(tpl.name), String(acc.config.template_faults[tpl.name].code)), "hold_short");
         ctx.templateProbed.add(key);
       }
       // Cada variable se llena con el dato del lead; si falta alguna, el paso
       // se omite en vez de mandar un mensaje con un hueco.
       const params: Record<string, string> = {};
-      const tplAgenda = wati.templateVariables(tpl.body).some((v) => /^(link_agenda|agenda)$/i.test(v))
+      const tplAgenda = waPolicy.templateVariables(tpl.body).some((v) => /^(link_agenda|agenda)$/i.test(v))
         ? await withAgenda(ctx, en, member, "{{link_agenda}}") : "";
-      for (const v of wati.templateVariables(tpl.body)) {
+      for (const v of waPolicy.templateVariables(tpl.body)) {
         const k = v.toLowerCase();
         params[v] = /^(link_agenda|agenda)$/.test(k) ? tplAgenda
           : /^(name|nombre|first_name|1)$/.test(k) ? firstName(member)
@@ -946,7 +942,6 @@ async function executeStep(ctx: Ctx, en: Json, campaign: Json, member: Json, ste
       try {
         const r = await wa.sendTemplate({
           template: tpl,
-          broadcastName: `px_${String(campaign.name).slice(0, 40)}_${localId.slice(0, 8)}`,
           phone,
           localId,
           params,
@@ -960,7 +955,6 @@ async function executeStep(ctx: Ctx, en: Json, campaign: Json, member: Json, ste
         // seguir con el siguiente canal.
         // Una falla que dice «no está en WhatsApp» (#131026) marca el número
         // para no volver a gastar plantillas en él (_shared/wa-reachability.ts).
-        // El adaptador lanza también cuando WATI responde accepted:false.
         await waReach.learnFromFailure(db, en.user_id, phone, (e as Error)?.message, "send", member.id);
         await sealSendBlock(ctx, acc, e);
         throw sendError(e, acc, "la plantilla", String(tpl.name));
@@ -983,9 +977,8 @@ async function executeStep(ctx: Ctx, en: Json, campaign: Json, member: Json, ste
       if (!bodyText.trim()) throw new StepError("No hay mensaje personalizado generado para este lead.", "skip");
       try {
         const r = await wa.sendText(phone, bodyText);
-        // WATI: la fila se sigue guardando con nuestro id (como siempre); Meta
-        // devuelve el WAMID al instante y es lo que traen sus recibos.
-        if (acc.provider === "meta") { sentId = r.messageId; sentWamid = r.wamid; }
+        // Meta devuelve el WAMID al instante y es lo que traen sus recibos.
+        sentId = r.messageId; sentWamid = r.wamid;
       } catch (e) { await sealSendBlock(ctx, acc, e); throw sendError(e, acc, "el mensaje", null); }
     }
 
@@ -995,9 +988,8 @@ async function executeStep(ctx: Ctx, en: Json, campaign: Json, member: Json, ste
       campaign_id: campaign.id, enrollment_id: en.id,
       payload: { campaign_id: campaign.id, step_position: step.position, node_id: step.node_id, content_kind: step.content_kind, template_name: templateName, ...(sentWamid ? { wamid: sentWamid } : {}) },
     });
-    // Un 200 es "aceptado", no "entregado": el estado real llega por el
-    // webhook (wati-webhook / meta-whatsapp-webhook) o, si WATI no avisa, lo
-    // trae reconcileWatiReceipts.
+    // Un 200 es "aceptado", no "entregado": el estado real llega por
+    // meta-whatsapp-webhook.
     await event(ctx, en, "whatsapp", "sent", { provider_message_id: sentId, detail: bodyText.slice(0, 200), step_position: step.position, node_id: step.node_id, payload: { ...(templateName ? { template_name: templateName } : {}), ...(sentWamid ? { wamid: sentWamid, provider: acc.provider } : {}) } });
     if (messageId) await db.from("campaign_messages").update({ status: "sent", sent_at: ctx.now.toISOString() }).eq("id", messageId);
     ctx.sentToday.set(`${en.user_id}:whatsapp`, (await sentLast24h(ctx, en.user_id, "whatsapp")) + 1);
@@ -1509,7 +1501,7 @@ async function evalCondition(ctx: Ctx, en: Json, node: flowLib.ConditionNode): P
     // LinkedIn: lo reporta Dripify (webhook o el pase de sincronización).
     case "linkedin_connection_sent": return !!en.linkedin_connected_at || await hasEvent(["connection_sent"], "linkedin");
     case "linkedin_connected": return !!en.linkedin_connected_at;
-    // WhatsApp: recibos de WATI. Leído o respondido implica entregado.
+    // WhatsApp: recibos de Meta. Leído o respondido implica entregado.
     case "whatsapp_delivered": return await hasEvent(["delivered", "read", "replied"], "whatsapp");
     case "whatsapp_read": return await hasEvent(["read", "replied"], "whatsapp");
     // Email: nadie confirma la entrega real de un correo, solo el rebote, así
@@ -1535,7 +1527,7 @@ async function evalCondition(ctx: Ctx, en: Json, node: flowLib.ConditionNode): P
     case "has_linkedin": {
       const { data: m } = await db.from("prospect_list_members").select("phone, email, linkedin_url").eq("id", en.member_id).maybeSingle();
       if (!m) return false;
-      if (check === "has_phone") return !!wati.digits(m.phone);
+      if (check === "has_phone") return !!waPolicy.digits(m.phone);
       if (check === "has_email") return hasEmail(m);
       return !!dripify.canonicalLinkedinUrl(m.linkedin_url);
     }
@@ -1743,7 +1735,7 @@ async function preparePending(ctx: Ctx): Promise<number> {
     if (!mem) continue;
     if (flowLib.isLinkedin(node.channel) && !dripify.canonicalLinkedinUrl(mem.linkedin_url)) continue;
     if (node.channel === "email" && !hasEmail(mem)) continue;
-    if ((node.channel === "whatsapp" || node.channel === "call") && !wati.digits(mem.phone)) continue;
+    if ((node.channel === "whatsapp" || node.channel === "call") && !waPolicy.digits(mem.phone)) continue;
     const { count } = await db.from("campaign_messages").select("id", { count: "exact", head: true }).eq("enrollment_id", en.id).eq("node_id", node.id);
     if ((count ?? 0) > 0) continue;
 
@@ -2065,7 +2057,7 @@ Deno.serve(async (req) => {
 
   const db = createClient(Deno.env.get("SUPABASE_URL")!, serviceKey, { auth: { persistSession: false } });
   const now = new Date();
-  const ctx: Ctx = { db, now, watiByUser: new Map(), dripifyByUser: new Map(), dripifyCampaignsByUser: new Map(), unipileByUser: new Map(), liCounts: new Map(), apolloByUser: new Map(), gmailByUser: new Map(), emailSettingsByUser: new Map(), sentToday: new Map(), watiProbed: new Set(), templateProbed: new Set(), campaignCache: new Map(), agendaByUser: new Map() };
+  const ctx: Ctx = { db, now, whatsappByUser: new Map(), dripifyByUser: new Map(), dripifyCampaignsByUser: new Map(), unipileByUser: new Map(), liCounts: new Map(), apolloByUser: new Map(), gmailByUser: new Map(), emailSettingsByUser: new Map(), sentToday: new Map(), blockProbed: new Set(), templateProbed: new Set(), campaignCache: new Map(), agendaByUser: new Map() };
 
   // «Sincronizar todo» de la Bandeja (la llama inbox-send con la service role):
   // solo email (Apollo) y LinkedIn (Dripify) de ESE usuario, sin esperar el
@@ -2135,33 +2127,10 @@ Deno.serve(async (req) => {
   let emailSynced = 0;
   try { emailSynced = await syncApolloEmail(ctx); } catch (e) { console.error("[campaign-run] apollo email sync:", e); }
   try { emailSynced += await backfillEmailReplyBodies(ctx); } catch (e) { console.error("[campaign-run] email reply backfill:", e); }
-  let receipts = 0;
-  try { receipts = await reconcileReceiptsAll(ctx, loopStarted + 110_000); } catch (e) { console.error("[campaign-run] wati receipts:", e); }
   let metaChecked = 0;
   try { metaChecked = await refreshMetaAll(ctx, loopStarted + 120_000); } catch (e) { console.error("[campaign-run] meta quality:", e); }
-  let templatesRefreshed = 0;
-  try { templatesRefreshed = await refreshWatiTemplatesAll(ctx, loopStarted + 125_000); } catch (e) { console.error("[campaign-run] wati templates:", e); }
-  let watiSynced = 0;
-  // Lo que quede del presupuesto (~150 s del Edge Runtime) para el historial de WATI.
-  try { watiSynced = await syncWatiHistoryAll(ctx, loopStarted + 130_000); } catch (e) { console.error("[campaign-run] wati history sync:", e); }
-  return json({ ok: true, due: due?.length ?? 0, processed, prepared, dripify_synced: synced, email_synced: emailSynced, wati_receipts: receipts, templates_refreshed: templatesRefreshed, wati_history_synced: watiSynced, meta_checked: metaChecked });
+  return json({ ok: true, due: due?.length ?? 0, processed, prepared, dripify_synced: synced, email_synced: emailSynced, meta_checked: metaChecked });
 });
-
-// ── Recibos de WhatsApp ─────────────────────────────────────────────────────
-// WATI no siempre llama al webhook: el 2026-10-06 62 plantillas fallaron
-// (#132001) y 10 se entregaron sin un solo callback, y la bandeja las mostró
-// "enviadas" para siempre. Cada corrida pregunta a WATI por los envíos de
-// campaña que siguen sin estado final (_shared/wati-receipts.ts).
-
-async function reconcileReceiptsAll(ctx: Ctx, deadline: number): Promise<number> {
-  const { data: accounts } = await ctx.db.from("channel_accounts").select("id, user_id, status, secret, config").eq("provider", "wati").eq("status", "connected");
-  let changed = 0;
-  for (const acc of (accounts ?? []) as Json[]) {
-    if (Date.now() > deadline - 5_000) break;
-    changed += await reconcileWatiReceipts(ctx.db, acc, Math.min(deadline, Date.now() + 20_000));
-  }
-  return changed;
-}
 
 // ── WhatsApp directo con Meta: calidad del número y catálogo ────────────────
 // Meta avisa por webhook (phone_number_quality_update, cambios de plantilla),
@@ -2187,7 +2156,7 @@ async function refreshMetaAll(ctx: Ctx, deadline: number): Promise<number> {
     const at = acc.config?.meta_sync ?? {};
     const phoneEvery = acc.config?.send_block?.code ? META_PHONE_BLOCKED_CHECK_MS : META_PHONE_CHECK_MS;
     const phone = ctx.now.getTime() - (Date.parse(at.phone_at ?? "") || 0) >= phoneEvery;
-    const every = wati.hasPendingTemplates(acc.config?.templates?.all) ? TEMPLATES_PENDING_CHECK_MS : META_TEMPLATES_CHECK_MS;
+    const every = waPolicy.hasPendingTemplates(acc.config?.templates?.all) ? TEMPLATES_PENDING_CHECK_MS : META_TEMPLATES_CHECK_MS;
     const templates = ctx.now.getTime() - (Date.parse(at.templates_at ?? "") || 0) >= every;
     if (!phone && !templates) continue;
     await patchChannelConfig(ctx.db, acc.id, {
@@ -2201,58 +2170,6 @@ async function refreshMetaAll(ctx: Ctx, deadline: number): Promise<number> {
     }
   }
   return n;
-}
-
-// ── Catálogo de plantillas de WATI ──────────────────────────────────────────
-// Meta aprueba en minutos u horas y WATI no avisa: cada 3 min si hay alguna en
-// revisión, cada 6 h si no. Solo el catálogo (config.templates), con
-// patchChannelConfig; el resto de la sincronización (números, webhook) sigue
-// siendo del botón «Sincronizar».
-
-async function refreshWatiTemplatesAll(ctx: Ctx, deadline: number): Promise<number> {
-  const { data: accounts } = await ctx.db.from("channel_accounts").select("id, user_id, status, secret, config").eq("provider", "wati").eq("status", "connected");
-  let n = 0;
-  for (const acc of (accounts ?? []) as Json[]) {
-    if (Date.now() > deadline - 5_000) break;
-    const prevT: Json = acc.config?.templates ?? {};
-    const every = wati.hasPendingTemplates(prevT.all) ? TEMPLATES_PENDING_CHECK_MS : META_TEMPLATES_CHECK_MS;
-    if (ctx.now.getTime() - (Date.parse(prevT.synced_at ?? "") || 0) < every) continue;
-    try {
-      const list = await wati.listTemplates({ endpoint: acc.config?.endpoint, token: acc.secret });
-      await patchChannelConfig(ctx.db, acc.id, { templates: { ...prevT, all: list.map(wati.trimTemplate), catalogue_error: null, error: null, synced_at: ctx.now.toISOString() } });
-      n++;
-    } catch (e) {
-      // Se sella igual para no reintentar en cada pasada; el botón muestra el error.
-      await patchChannelConfig(ctx.db, acc.id, { templates: { ...prevT, synced_at: ctx.now.toISOString() } });
-      console.error("[campaign-run] wati templates", acc.id, (e as Error)?.message ?? e);
-    }
-  }
-  return n;
-}
-
-// ── Historial de WATI ───────────────────────────────────────────────────────
-// Red de seguridad del webhook: cada WATI_HISTORY_SYNC_MS por cuenta se lee el
-// historial de las conversaciones recientes y se guarda lo que falte (lo
-// escrito en la UI de WATI, entrantes que el webhook no entregó).
-// _shared/wati-history.ts. Se sella antes de empezar: un pase que se corta
-// no se repite en la corrida siguiente, sigue al cabo del intervalo.
-
-async function syncWatiHistoryAll(ctx: Ctx, deadline: number): Promise<number> {
-  const db = ctx.db;
-  const { data: accounts } = await db.from("channel_accounts").select("id, user_id, status, secret, config").eq("provider", "wati").eq("status", "connected");
-  let inserted = 0;
-  for (const acc of (accounts ?? []) as Json[]) {
-    if (Date.now() > deadline - 10_000) break;
-    const last = acc.config?.history_sync?.at ? Date.parse(acc.config.history_sync.at) : 0;
-    if (ctx.now.getTime() - last < watiHistory.WATI_HISTORY_SYNC_MS) continue;
-    const startedAt = new Date().toISOString();
-    await patchChannelConfig(db, acc.id, { history_sync: { ...(acc.config?.history_sync ?? {}), at: startedAt } });
-    const started = Date.now();
-    const r = await watiHistory.syncWatiHistory(db, acc, Math.min(deadline, started + 45_000), Number(acc.config?.history_sync?.next) || 0);
-    inserted += r.inserted;
-    await patchChannelConfig(db, acc.id, { history_sync: { ...r, at: startedAt, ms: Date.now() - started, by: "cron" } });
-  }
-  return inserted;
 }
 
 // ── Sincronización con Dripify ──────────────────────────────────────────────

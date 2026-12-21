@@ -1,8 +1,7 @@
 /**
  * deno test supabase/functions/_shared/whatsapp-inbound.test.ts
  *
- * Un WhatsApp entrante hace lo MISMO venga de WATI o de Meta
- * (_shared/whatsapp-inbound.ts, 2026-10-17): bandeja, cadencias detenidas,
+ * Un WhatsApp entrante de Meta (_shared/whatsapp-inbound.ts): bandeja, cadencias detenidas,
  * baja, CRM y evento atribuido al último paso enviado. Se prueba la parte
  * pura y el recorrido completo contra una base en memoria (lo mínimo de la
  * API de supabase-js que usa el módulo).
@@ -198,16 +197,14 @@ Deno.test("recordInbound: la baja va a la lista de supresión, también sin lead
   assertEquals(db4.rpcs.length, 0);
 });
 
-Deno.test("recordInbound: el botón «Darse de baja» da de baja (WATI y Meta igual)", async () => {
-  for (const provider of ["wati", "meta"] as const) {
-    const db = seed({ contactStatus: "reunion_agendada" });
-    const r = await recordInbound(asDb(db), acc, msg({ provider, text: "Darse de baja", buttonText: "Darse de baja" }));
-    assert(r.optOut);
-    assertEquals(db.tables.campaign_enrollments[0].status, "unsubscribed");
-    assert(db.tables.campaign_events.some((e) => e.type === "opted_out"));
-    assertEquals(db.tables.prospect_list_members[0].contact_status, "dado_de_baja", "la baja pisa la reunión");
-    assertEquals(db.tables.inbox_messages[0].provider, provider);
-  }
+Deno.test("recordInbound: el botón «Darse de baja» da de baja", async () => {
+  const db = seed({ contactStatus: "reunion_agendada" });
+  const r = await recordInbound(asDb(db), acc, msg({ text: "Darse de baja", buttonText: "Darse de baja" }));
+  assert(r.optOut);
+  assertEquals(db.tables.campaign_enrollments[0].status, "unsubscribed");
+  assert(db.tables.campaign_events.some((e) => e.type === "opted_out"));
+  assertEquals(db.tables.prospect_list_members[0].contact_status, "dado_de_baja", "la baja pisa la reunión");
+  assertEquals(db.tables.inbox_messages[0].provider, "meta");
 });
 
 Deno.test("recordInbound: no pisa una reunión agendada con «respondió»", async () => {
@@ -224,31 +221,26 @@ Deno.test("recordInbound: quitar una reacción entra a la bandeja pero no es una
   assertEquals(db.tables.prospect_list_members[0].contact_status, "saludo_enviado");
 });
 
-Deno.test("recordInbound: número sin lead entra a la bandeja sin lead; si es de otra cuenta del tenant, no entra", async () => {
+Deno.test("recordInbound: número sin lead entra a la bandeja sin lead", async () => {
   const db = seed();
   const r = await recordInbound(asDb(db), acc, msg({ from: "5491100000000" }));
   assertEquals([r.stored, r.memberId], [true, null]);
   assertEquals(db.tables.inbox_messages[0].member_id, null);
-
-  const db2 = seed();
-  const r2 = await recordInbound(asDb(db2), acc, msg({ provider: "wati", from: "5491100000000" }), { ownedElsewhere: () => Promise.resolve(true) });
-  assertFalse(r2.stored);
-  assertEquals(db2.tables.inbox_messages.length, 0);
 });
 
 Deno.test("recordInbound: afterInsert corre solo con una fila nueva y su error no corta los efectos", async () => {
   const db = seed();
   let calls = 0;
-  const hooks = { afterInsert: () => { calls++; return Promise.reject(new Error("WATI caído")); } };
+  const hooks = { afterInsert: () => { calls++; return Promise.reject(new Error("proveedor caído")); } };
   await recordInbound(asDb(db), acc, msg(), hooks);
   await recordInbound(asDb(db), acc, msg(), hooks);
   assertEquals(calls, 1);
   assertEquals(db.tables.campaign_enrollments[0].status, "replied");
 });
 
-Deno.test("recordInbound: un mensaje sin id (WATI viejo) se guarda y aplica efectos", async () => {
+Deno.test("recordInbound: un mensaje sin id se guarda y aplica efectos", async () => {
   const db = seed();
-  const r = await recordInbound(asDb(db), acc, msg({ provider: "wati", messageId: null }));
+  const r = await recordInbound(asDb(db), acc, msg({ messageId: null }));
   assert(r.stored);
   assertEquals(db.tables.campaign_enrollments[0].status, "replied");
 });

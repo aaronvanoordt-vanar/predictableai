@@ -70,7 +70,7 @@ Deno.test("normalizeRule: configs obligatorias, duplicados y valores fuera de ra
   assert(!rule({ actions: [{ type: "find_contacts", config: {} }, { type: "enroll", config: {} }] }).ok);
   assert(!rule({ trigger_kind: "list_lead", actions: [{ type: "add_to_list", config: { list_id: "no" } }] }).ok);
   assert(!rule({ trigger_kind: "list_lead", actions: [{ type: "create_task", config: { title: "  " } }] }).ok);
-  assert(!rule({ trigger_kind: "list_lead", actions: [{ type: "notify", config: { push: false } }] }).ok);
+  assertEquals(rule({ trigger_kind: "list_lead", actions: [{ type: "notify", config: { push: false, whatsapp: true } }] }).rule!.actions[0].config, { push: true }, "«Avisarme» es solo push");
   assert(!rule({ trigger_kind: "list_lead", actions: [{ type: "research" }, { type: "research" }] }).ok);
   assert(!rule({ trigger_kind: "nope" }).ok);
   assert(!rule({ actions: [] }).ok);

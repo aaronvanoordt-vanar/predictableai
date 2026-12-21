@@ -61,7 +61,7 @@
     { id: 'research', label: 'Investigar con IA', leads: true, hint: 'Verifica que sigan en la empresa, investiga la empresa y propone el ángulo. Una investigación de menos de 30 días no se vuelve a pagar.' },
     { id: 'enroll', label: 'Enrolar en una campaña', leads: true, hint: 'Los enrola en una campaña activa. La campaña envía los mensajes.' },
     { id: 'create_task', label: 'Crear una tarea', leads: false, hint: 'Una tarea por lead en CRM → Tareas. Usa {nombre}, {empresa} y {senal} en el título.' },
-    { id: 'notify', label: 'Avisarme', leads: false, hint: 'Aviso por push (si activaste las notificaciones) y/o por WhatsApp al número de Radar → Avisos.' },
+    { id: 'notify', label: 'Avisarme', leads: false, hint: 'Aviso por push en los dispositivos donde activaste las notificaciones.' },
   ];
 
   var CHANNELS = [{ id: 'whatsapp', label: 'WhatsApp' }, { id: 'email', label: 'Email' }, { id: 'linkedin', label: 'LinkedIn' }];
@@ -83,7 +83,7 @@
     { key: 'positive_reply', name: 'Respuesta positiva → tarea para hoy + aviso',
       why: 'La velocidad de respuesta a un lead interesado pesa más que el texto: te avisa al instante y te deja la tarea.',
       rule: { trigger_kind: 'inbox_reply', trigger_config: { sentiment: 'positive' }, mode: 'approval',
-        actions: [{ type: 'create_task', config: { title: 'Responder a {nombre} y proponer una reunión', due_days: 0 } }, { type: 'notify', config: { push: true, whatsapp: false } }] } },
+        actions: [{ type: 'create_task', config: { title: 'Responder a {nombre} y proponer una reunión', due_days: 0 } }, { type: 'notify', config: { push: true } }] } },
     { key: 'negative_reply', name: 'Respuesta negativa → lista de no interesados',
       why: 'Separa a quien dijo que no, para no volver a escribirle desde otra campaña y revisar el motivo.',
       rule: { trigger_kind: 'inbox_reply', trigger_config: { sentiment: 'negative' }, mode: 'approval', actions: [{ type: 'add_to_list', config: {} }] } },
@@ -315,7 +315,6 @@
         else if (c.status !== 'active') errs.push('La campaña «' + c.name + '» no está activa: actívala en Campañas o elige otra.');
       }
       if (a.type === 'create_task' && !String(a.config.title || '').trim()) errs.push('«Crear una tarea»: escribe qué hay que hacer.');
-      if (a.type === 'notify' && a.config.push === false && !a.config.whatsapp) errs.push('«Avisarme»: elige push, WhatsApp o ambos.');
       if (t.subject === 'company' && meta && meta.leads && (findAt === -1 || findAt > i)) errs.push('«' + meta.label + '» necesita leads: pon «Buscar decisores» antes.');
     });
     if (t.subject === 'lead' && findAt !== -1) errs.push('«Buscar decisores» solo sirve con una señal del Radar.');
@@ -518,8 +517,7 @@
         return '<label class="aut-field aut-wide"><span>Tarea</span><input type="text" maxlength="200" value="' + esc(c.title || '') + '" placeholder="Llamar a {nombre} ({empresa})" ' + f('title') + '></label>' +
           '<label class="aut-field"><span>Vence en (días)</span><input type="number" min="0" max="30" value="' + esc(c.due_days == null ? 1 : c.due_days) + '" ' + f('due_days') + '></label>';
       case 'notify':
-        return '<label class="aut-check"><input type="checkbox" ' + f('push') + (c.push !== false ? ' checked' : '') + '> Push</label>' +
-          '<label class="aut-check"><input type="checkbox" ' + f('whatsapp') + (c.whatsapp ? ' checked' : '') + '> WhatsApp</label>';
+        return '<span class="aut-muted">Aviso por push en los dispositivos donde activaste las notificaciones.</span>';
       default:
         return '';
     }

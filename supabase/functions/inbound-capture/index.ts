@@ -24,7 +24,7 @@
  *      enrutamiento).
  *   3. Después de responder (EdgeRuntime.waitUntil): push inmediato al SDR
  *      (_shared/webpush.ts), plantilla aprobada de WhatsApp si el sitio la
- *      tiene (por el WATI del SDR; no cuenta como primer contacto), y si el
+ *      tiene (por el WhatsApp del SDR; no cuenta como primer contacto), y si el
  *      sitio lo pide, enriquecimiento (cola de enrich-list) e investigación
  *      (lead-research). Los dos cobran créditos del SDR con las reglas de
  *      siempre; sin saldo, el lead queda igual.
@@ -40,7 +40,8 @@ import {
   originAllowed, publicConfig, routeLead, sha256Hex, str, templateValue, whatsappUrl,
 } from "../_shared/inbound.ts";
 import { sendWebPush, vapidFromEnv } from "../_shared/webpush.ts";
-import * as wati from "../_shared/wati.ts";
+import * as waPolicy from "../_shared/whatsapp-policy.ts";
+import * as whatsapp from "../_shared/whatsapp.ts";
 
 // deno-lint-ignore no-explicit-any
 type Json = any;
@@ -142,37 +143,35 @@ async function notifyPush(svc: SupabaseClient, userId: string, lead: InboundLead
   }));
 }
 
-/** Plantilla aprobada por el WATI del SDR. Nunca rompe el lead: deja el motivo en auto_reply. */
+/** Plantilla aprobada por el WhatsApp (Meta) del SDR. Nunca rompe el lead: deja el motivo en auto_reply. */
 async function autoReply(svc: SupabaseClient, site: Json, userId: string, memberId: string, inboundId: string, lead: InboundLead) {
   const name = str(site.auto_reply_template, 512);
   const done = (status: string, detail = "") =>
     svc.from("inbound_leads").update({ auto_reply: { status, template: name, detail: detail.slice(0, 300), at: new Date().toISOString() } }).eq("id", inboundId);
   if (!name) return;
   if (!lead.phone) return done("skipped", "El lead no dejó teléfono.");
-  const { data: acc } = await svc.from("channel_accounts").select("*").eq("user_id", userId).eq("provider", "wati").maybeSingle();
-  if (!acc || acc.status !== "connected") return done("skipped", "El SDR asignado no tiene WhatsApp conectado.");
-  const tpl = (acc.config?.templates?.all ?? []).find((t: Json) => String(t?.name) === name);
+  const acc = await whatsapp.loadWhatsAppAccount(svc, userId);
+  if (!acc) return done("skipped", "El SDR asignado no tiene WhatsApp conectado.");
+  const tpl = whatsapp.findTemplate(acc, name);
   if (!tpl) return done("skipped", `La plantilla "${name}" no está en su catálogo de WhatsApp.`);
-  if (!wati.isTemplateApproved(tpl.status) || wati.isTemplateDead(tpl.status)) return done("skipped", `La plantilla "${name}" no está aprobada (${tpl.status}).`);
+  if (!waPolicy.isTemplateApproved(tpl.status) || waPolicy.isTemplateDead(tpl.status)) return done("skipped", `La plantilla "${name}" no está aprobada (${tpl.status}).`);
   const params: Record<string, string> = {};
-  for (const v of wati.templateVariables(tpl.body)) params[v] = templateValue(v, lead);
+  for (const v of waPolicy.templateVariables(tpl.body)) params[v] = templateValue(v, lead);
   const missing = Object.keys(params).filter((k) => !params[k]);
   if (missing.length) return done("skipped", `Falta ${missing.map((k) => `{{${k}}}`).join(", ")} para este lead.`);
   let body = String(tpl.body ?? "");
   for (const [k, v] of Object.entries(params)) body = body.replace(new RegExp(`\\{\\{\\s*${k}\\s*\\}\\}`, "gi"), v);
   const localId = crypto.randomUUID();
+  let messageId: string = localId;
   try {
-    const sent = await wati.sendTemplate({ endpoint: acc.config?.endpoint, token: acc.secret }, {
-      templateName: name, broadcastName: `px_inbound_${localId.slice(0, 8)}`, phone: lead.phone,
-      localMessageId: localId, params, channel: acc.config?.channel || undefined,
-    });
-    if (!sent.accepted) return done("failed", sent.errors.join("; ") || "WhatsApp rechazó la plantilla.");
+    const sent = await whatsapp.sender(acc).sendTemplate({ phone: waPolicy.digits(lead.phone), template: tpl, params, localId });
+    messageId = sent.messageId;
   } catch (e) {
-    return done("failed", wati.humanError(e));
+    return done("failed", whatsapp.humanError(e));
   }
   await svc.from("inbox_messages").insert({
-    user_id: userId, member_id: memberId, channel: "whatsapp", provider: "wati", direction: "out",
-    contact_ref: lead.phone, body, provider_message_id: localId, status: "pending", sent_at: new Date().toISOString(),
+    user_id: userId, member_id: memberId, channel: "whatsapp", provider: acc.provider, direction: "out",
+    contact_ref: lead.phone, body, provider_message_id: messageId, status: "sent", sent_at: new Date().toISOString(),
     payload: { source: "inbound_auto_reply", content_kind: "template", template_name: name, inbound_lead_id: inboundId },
   });
   return done("sent");

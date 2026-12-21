@@ -7,12 +7,9 @@
  * aceptaría la anon key pública).
  *
  * POST body (una de estas formas):
- *  WhatsApp sale por el adaptador _shared/whatsapp.ts (2026-10-17): por el
- *  proveedor al que escribió el lead si sigue conectado; si no, por la cuenta
- *  activa (Meta directo si está conectada, si no WATI).
+ *  WhatsApp sale por el adaptador _shared/whatsapp.ts: por el número de Meta conectado del usuario.
  *  • { channel: "whatsapp", member_id | contact_ref, body }
- *      Texto de sesión (WATI: POST /api/ext/v3/conversations/messages/text;
- *      Meta: POST /{phone_number_id}/messages).
+ *      Texto de sesión (POST /{phone_number_id}/messages).
  *      Solo dentro de la ventana de 24 h: último WhatsApp ENTRANTE del lead en
  *      inbox_messages (o campaign_enrollments.last_inbound_whatsapp_at) hace
  *      menos de 24 h; si no → 409 {error:"whatsapp_window_closed"}. Fuera de
@@ -25,8 +22,8 @@
  *  • multipart/form-data { channel: "whatsapp", member_id | contact_ref,
  *      file, body? } — foto (JPEG/PNG, ≤ 5 MB), video, audio o documento
  *      (≤ 16 MB) con pie opcional (`body`). Misma ventana de 24 h que el
- *      texto; sale por POST /api/ext/v3/conversations/messages/file y se
- *      guarda con payload.type/media/wati_id para que la bandeja lo pinte.
+ *      texto; se sube a Meta y se guarda con payload.type/media/meta_media_id
+ *      para que la bandeja lo pinte.
  *  • { action: "linkedin_invite", member_id }
  *      Solicitud de conexión de LinkedIn (sin nota) a un lead de Listas desde
  *      la cuenta propia (Unipile), con un clic (2026-11-09). Respeta los mismos
@@ -64,27 +61,15 @@
  *      directo con Meta (whatsapp.reactableWamid). Misma ventana de 24 h que
  *      el texto. Se guarda como fila saliente payload.type = "reaction"
  *      (emoji, reacts_to = WAMID, reacts_to_id = fila) → { message }.
- *      Con un mensaje de WATI → 410 reaction_unsupported: la API de WATI no
- *      permite enviar reacciones (2026-10-01, ver docs/OMNICANAL.md); solo
- *      responde así a una pestaña con la versión vieja de la bandeja.
+ *      Un mensaje sin WAMID → 410 reaction_unsupported.
  *  • { action: "media", id: uuid }
  *      Devuelve EL ARCHIVO (no JSON) de una foto, video, sticker, audio o
- *      documento de un WhatsApp, del lead o nuestro (bandeja o UI de WATI):
- *      la fila de inbox_messages
- *      tiene que ser del usuario. Se baja de WATI con la credencial de su
- *      cuenta (v3 por id de mensaje; si no, v1 por fileName). Las filas
- *      guardadas antes del 2026-09-30 no tienen el id de WATI: se busca en el
- *      historial de la conversación y se guarda en payload.wati_id.
- *      Content-Type deducido de los bytes (WATI manda octet-stream).
- *  • { action: "sync_all" }   «Sincronizar todo»: WhatsApp (historial de WATI) + email (Apollo
+ *      documento de un WhatsApp (Meta, por payload.meta_media_id) o de LinkedIn;
+ *      la fila de inbox_messages tiene que ser del usuario. Content-Type
+ *      deducido de los bytes.
+ *  • { action: "sync_all" }   «Sincronizar todo»: email (Apollo
  *                              y buzones propios vía mailbox-sync) + LinkedIn (Dripify), ya,
  *                              sin esperar los 15 min del cron.
- *  • { action: "sync_wati" }
- *      Trae del historial de WATI lo que no está en la bandeja: mensajes
- *      escritos en la UI de WATI (o por sus bots) y entrantes que el webhook
- *      no entregó (_shared/wati-history.ts). Un pase por llamada, cortado a
- *      ~60 s; con otro pase en menos de 2 min devuelve el último resultado.
- *      → { conversations, inserted, pending, error, at }
  *  • { action: "mark_read", ids: [uuid…] }
  *      UPDATE inbox_messages SET read_at = now() WHERE id = ANY(ids) AND
  *      user_id = uid AND direction = 'in' AND read_at IS NULL → { updated: n }
@@ -100,11 +85,10 @@ import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-
 import { CREDIT_COSTS } from "../_shared/credit-costs.ts";
 import { reserveCredits, settleReservation } from "../_shared/credits.ts";
 import { patchChannelConfig } from "../_shared/channel-config.ts";
-import * as wati from "../_shared/wati.ts";
+import * as waPolicy from "../_shared/whatsapp-policy.ts";
 import * as whatsapp from "../_shared/whatsapp.ts";
 import * as meta from "../_shared/meta-whatsapp.ts";
 import { isWebmAudio, WebmOpusError, webmOpusToOgg } from "../_shared/webm-opus.ts";
-import { syncWatiHistory } from "../_shared/wati-history.ts";
 import * as apolloAuth from "../_shared/apollo-auth.ts";
 import * as unipile from "../_shared/unipile.ts";
 import * as liAccounts from "../_shared/linkedin-accounts.ts";
@@ -226,55 +210,18 @@ function memberField(variable: string, m: Json | null): string {
 
 function templateParams(body: string, m: Json | null): Record<string, string> {
   const out: Record<string, string> = {};
-  for (const v of wati.templateVariables(body)) out[v] = memberField(v, m);
+  for (const v of waPolicy.templateVariables(body)) out[v] = memberField(v, m);
   return out;
 }
 
 /**
- * WhatsApp por WATI. `member` puede ser null cuando se contesta a un número
- * que escribió sin estar en ninguna lista (`contactRef` = dígitos). Con
- * `template` (nombre de una plantilla aprobada) sale esa plantilla en vez de
- * texto libre: es lo único que Meta acepta fuera de la ventana de 24 h.
+ * Número al que va un mensaje de sesión: el waId del último entrante (521…
+ * en celulares de México, 549… en Argentina) si es del mismo lead; si no, el
+ * de la lista.
  */
-/**
- * Números a los que se intenta un mensaje de sesión, en orden: primero el
- * waId del último entrante (con ese número abrió WATI la conversación), luego
- * el del lead y sus otras formas (52…/521…, 54…/549…).
- */
-function whatsappProviderLabel(provider: unknown): string {
-  return provider === "wati" ? "WATI" : provider === "meta" ? "WhatsApp con Meta" : "WhatsApp anterior";
-}
-
-function sessionTargets(phone: string, inboundRef: unknown): string[] {
-  const first = wati.digits(inboundRef);
-  const out = new Set<string>();
-  if (first && wati.phoneKey(first) === wati.phoneKey(phone)) out.add(first);
-  out.add(phone);
-  for (const v of wati.phoneVariants(phone)) out.add(v);
-  return [...out];
-}
-
-
-/**
- * Prueba cada número mientras WATI responda 404 o 5xx. Un 500 «Unexpected
- * Error» llegó con el 52… de la lista cuando el lead escribía desde 521…
- * (2026-10-08) y antes cortaba sin probar el otro. Si todos fallan se
- * reporta el primer error que no sea 404: es el que explica algo.
- */
-async function withSessionTarget<T>(wa: whatsapp.WhatsAppSender, targets: string[], send: (to: string) => Promise<T>): Promise<T> {
-  let first: unknown;
-  let last: unknown;
-  // Meta responde con el motivo real: un solo intento, al waId del lead.
-  for (const to of wa.provider === "meta" ? targets.slice(0, 1) : targets) {
-    try {
-      return await send(to);
-    } catch (e) {
-      last = e;
-      if (!wa.retryOtherNumber(e)) throw e;
-      if (first === undefined && whatsapp.errorStatus(e) !== 404) first = e;
-    }
-  }
-  throw first ?? last;
+function sessionTarget(phone: string, inboundRef: unknown): string {
+  const first = waPolicy.digits(inboundRef);
+  return first && waPolicy.phoneKey(first) === waPolicy.phoneKey(phone) ? first : phone;
 }
 
 /** Estado HTTP de la respuesta a la bandeja para un error del proveedor. */
@@ -301,11 +248,16 @@ async function loadReplyTo(db: SupabaseClient, userId: string, id: string): Prom
   };
 }
 
+/**
+ * WhatsApp desde la bandeja. `member` puede ser null cuando se contesta a un
+ * número que escribió sin estar en ninguna lista (`contactRef` = dígitos). Con
+ * `template` (nombre de una plantilla aprobada) sale esa plantilla en vez de
+ * texto libre: es lo único que Meta acepta fuera de la ventana de 24 h.
+ */
 async function sendWhatsApp(db: SupabaseClient, userId: string, member: Json | null, contactRef: string, text: string, template: string, file: File | null = null, voice = false, replyTo: Json | null = null): Promise<Json> {
-  const phone = wati.digits(member?.phone || contactRef);
+  const phone = waPolicy.digits(member?.phone || contactRef);
   if (!phone) throw new HttpError("El lead no tiene teléfono.", 400, "member_without_phone");
-  // Las tres lecturas son independientes: van en paralelo (antes eran tres
-  // idas y vueltas seguidas a Postgres antes de tocar WATI).
+  // Las tres lecturas son independientes: van en paralelo.
   const lastInQuery = () => {
     let q = db
       .from("inbox_messages")
@@ -315,8 +267,8 @@ async function sendWhatsApp(db: SupabaseClient, userId: string, member: Json | n
       .eq("direction", "in")
       .order("sent_at", { ascending: false })
       .limit(1);
-    // El mismo número puede estar como 52… (lista) o 521… (waId de WATI).
-    const refs = wati.phoneVariants(phone);
+    // El mismo número puede estar como 52… (lista) o 521… (waId).
+    const refs = waPolicy.phoneVariants(phone);
     q = member ? q.or(`member_id.eq.${member.id},contact_ref.in.(${refs.join(",")})`) : q.in("contact_ref", refs);
     return q.maybeSingle();
   };
@@ -325,25 +277,20 @@ async function sendWhatsApp(db: SupabaseClient, userId: string, member: Json | n
     member ? latestEnrollment(db, userId, member.id) : Promise.resolve(null),
     lastInQuery(),
   ]);
-  // Se contesta por el número al que escribió el lead (si ese canal sigue
-  // conectado); si no, por la cuenta activa (Meta, si no WATI).
   const lastIn = lastInRes?.data as Json | null;
-  const connected = ((accounts ?? []) as Json[]).filter((a) => a.status === "connected");
-  const acc = connected.find((a) => a.provider === lastIn?.provider) ?? whatsapp.pickWhatsAppAccount(connected);
+  const acc = whatsapp.pickWhatsAppAccount((accounts ?? []) as Json[]);
   if (!acc) throw new HttpError("WhatsApp no está conectado.", 428, "whatsapp_not_connected");
   const wa = whatsapp.sender(acc);
 
   if (template) {
     const tpl = resolveTemplate(acc, template);
-    // Misma clasificación que campaign-run (_shared/wati.ts, cubierta por deno test).
-    if (wati.isTemplateDead(tpl.status) || /missing/i.test(tpl.status)) {
+    // Misma clasificación que campaign-run (_shared/whatsapp-policy.ts, cubierta por deno test).
+    if (waPolicy.isTemplateDead(tpl.status) || /missing/i.test(tpl.status)) {
       throw new HttpError(`La plantilla "${tpl.name}" ya no sirve para enviar (${tpl.status}). Elige otra aprobada o crea una nueva en Campañas → WhatsApp.`, 409, "whatsapp_template_unusable");
     }
-    if (!wati.isTemplateApproved(tpl.status)) throw new HttpError(`La plantilla "${tpl.name}" aún no está aprobada por Meta (${tpl.status}).`, 409, "whatsapp_template_not_approved");
-    if (acc.provider === "meta") {
-      const problem = whatsapp.metaTemplateProblem(tpl);
-      if (problem) throw new HttpError(problem, 409, "whatsapp_template_unusable");
-    }
+    if (!waPolicy.isTemplateApproved(tpl.status)) throw new HttpError(`La plantilla "${tpl.name}" aún no está aprobada por Meta (${tpl.status}).`, 409, "whatsapp_template_not_approved");
+    const problem = whatsapp.metaTemplateProblem(tpl);
+    if (problem) throw new HttpError(problem, 409, "whatsapp_template_unusable");
     const params = templateParams(tpl.body, member);
     const missing = Object.keys(params).filter((k) => !params[k]);
     if (missing.length) {
@@ -361,7 +308,6 @@ async function sendWhatsApp(db: SupabaseClient, userId: string, member: Json | n
     try {
       sent = await wa.sendTemplate({
         template: tpl,
-        broadcastName: `px_inbox_${localId.slice(0, 8)}`,
         phone,
         localId,
         params,
@@ -379,14 +325,13 @@ async function sendWhatsApp(db: SupabaseClient, userId: string, member: Json | n
     return row;
   }
 
-  // La ventana de 24 h es de UN número: si el lead escribió a otra cuenta
-  // (p. ej. el número de WATI, ya desconectado) y aquí se respondería desde
-  // la de Meta, con este número no hay conversación abierta. Meta rechazaría
-  // el texto (2026-11-13: respondía #131037 y la Bandeja lo mostraba como si
-  // faltara aprobar el nombre): solo una plantilla abre la conversación.
+  // La ventana de 24 h es de UN número: si el lead escribió a un número que
+  // ya no está conectado, con el actual no hay conversación abierta y Meta
+  // rechazaría el texto (2026-11-13: respondía #131037 y la Bandeja lo
+  // mostraba como si faltara aprobar el nombre): solo una plantilla la abre.
   if (lastIn?.provider && lastIn.provider !== acc.provider) {
     throw new HttpError(
-      `Este contacto te escribió a tu número de ${whatsappProviderLabel(lastIn.provider)}, que ya no está conectado. Con tu número actual de WhatsApp no tienes una conversación abierta con él: Meta solo acepta una plantilla aprobada para empezarla.`,
+      "Este contacto te escribió a un número de WhatsApp que ya no está conectado. Con tu número actual no tienes una conversación abierta con él: Meta solo acepta una plantilla aprobada para empezarla.",
       409, "whatsapp_window_closed",
     );
   }
@@ -399,28 +344,24 @@ async function sendWhatsApp(db: SupabaseClient, userId: string, member: Json | n
     throw new HttpError("La ventana de 24 h de WhatsApp está cerrada.", 409, "whatsapp_window_closed");
   }
 
-  // WATI abre la conversación con el waId del que escribió el lead (521… en
-  // celulares de México, 549… en Argentina), no con el número de la lista
-  // (52…/54…): mandar texto o archivo al otro número responde 404
-  // "Conversation with phone number … not found" (2026-10-07).
-  const targets = sessionTargets(phone, lastIn?.contact_ref);
+  const to = sessionTarget(phone, lastIn?.contact_ref);
 
-  if (file) return await sendWhatsAppFile(db, userId, member, phone, targets, acc, wa, en, file, text, voice);
+  if (file) return await sendWhatsAppFile(db, userId, member, phone, to, acc, wa, en, file, text, voice);
 
   let r: whatsapp.SendResult;
   try {
     try {
-      r = await withSessionTarget(wa, targets, (to) => wa.sendText(to, text, replyTo?.wamid || undefined));
+      r = await wa.sendText(to, text, replyTo?.wamid || undefined);
     } catch (e) {
       // El proveedor no aceptó citar el mensaje (4xx, o un 500 sin motivo): se
       // envía igual sin cita (la cita queda en la bandeja).
       const st = whatsapp.errorStatus(e);
       if (!replyTo?.wamid || !(st >= 400 && st !== 404)) throw e;
-      r = await withSessionTarget(wa, targets, (to) => wa.sendText(to, text));
+      r = await wa.sendText(to, text);
     }
   } catch (e) {
     // Cuerpo completo del proveedor en los logs de la función: es lo que dice el motivo real.
-    console.error("inbox-send whatsapp text failed", { provider: acc.provider, phone, targets, quoted: Boolean(replyTo?.wamid), http: whatsapp.errorStatus(e), body: JSON.stringify((e as { body?: unknown })?.body ?? null).slice(0, 1500) });
+    console.error("inbox-send whatsapp text failed", { provider: acc.provider, phone, to, quoted: Boolean(replyTo?.wamid), http: whatsapp.errorStatus(e), body: JSON.stringify((e as { body?: unknown })?.body ?? null).slice(0, 1500) });
     throw new HttpError("WhatsApp no aceptó el mensaje: " + whatsapp.humanError(e), sendStatus(e), "whatsapp_send_failed");
   }
   const [{ data: row, error }] = await Promise.all([db.from("inbox_messages").insert({
@@ -439,7 +380,7 @@ async function sendWhatsApp(db: SupabaseClient, userId: string, member: Json | n
     enrollment_id: en?.id ?? null,
     payload: {
       source: "inbox_reply",
-      ...(acc.provider === "wati" ? { wati_message_id: r.messageId } : { wamid: r.wamid }),
+      wamid: r.wamid,
       ...(replyTo ? { reply_to: replyTo.ref } : {}),
     },
   }).select("*").single().then((r) => r), spendCredits(db, userId)]);
@@ -452,12 +393,12 @@ async function sendWhatsApp(db: SupabaseClient, userId: string, member: Json | n
  * 24 h). `voice` = nota de voz grabada en la bandeja (ya convertida a Ogg).
  */
 async function sendWhatsAppFile(
-  db: SupabaseClient, userId: string, member: Json | null, phone: string, targets: string[], acc: Json, wa: whatsapp.WhatsAppSender, en: Json, file: File, captionIn: string, voice = false,
+  db: SupabaseClient, userId: string, member: Json | null, phone: string, to: string, acc: Json, wa: whatsapp.WhatsAppSender, en: Json, file: File, captionIn: string, voice = false,
 ): Promise<Json> {
-  const kind = wati.mediaKindForMime(file.type);
+  const kind = waPolicy.mediaKindForMime(file.type);
   // WhatsApp no admite pie en un audio: la bandeja manda el texto aparte.
   const caption = kind === "audio" ? "" : captionIn;
-  const max = kind === "image" ? wati.SEND_IMAGE_MAX_BYTES : wati.SEND_FILE_MAX_BYTES;
+  const max = kind === "image" ? waPolicy.SEND_IMAGE_MAX_BYTES : waPolicy.SEND_FILE_MAX_BYTES;
   if (!file.size) throw new HttpError("El archivo está vacío.", 400, "whatsapp_file_invalid");
   if (file.size > max) {
     throw new HttpError(`WhatsApp acepta ${kind === "image" ? "fotos" : "archivos"} de hasta ${Math.round(max / 1024 / 1024)} MB.`, 413, "whatsapp_file_too_large");
@@ -465,12 +406,12 @@ async function sendWhatsAppFile(
   const fileName = String(file.name || "archivo").replace(/[\r\n"]/g, "").slice(0, 120) || "archivo";
   let r: whatsapp.SendResult;
   try {
-    r = await withSessionTarget(wa, targets, (to) => wa.sendFile(to, file, fileName, caption, voice));
+    r = await wa.sendFile(to, file, fileName, caption, voice);
   } catch (e) {
     console.error("inbox-send whatsapp file failed", { provider: acc.provider, phone, http: whatsapp.errorStatus(e), body: JSON.stringify((e as { body?: unknown })?.body ?? null).slice(0, 1500) });
     throw new HttpError("WhatsApp no aceptó el archivo: " + whatsapp.humanError(e), sendStatus(e), "whatsapp_send_failed");
   }
-  const type = r.type && wati.isMediaType(r.type) ? r.type : kind;
+  const type = r.type && waPolicy.isMediaType(r.type) ? r.type : kind;
   const [{ data: row, error }] = await Promise.all([db.from("inbox_messages").insert({
     user_id: userId,
     member_id: member?.id ?? null,
@@ -487,7 +428,7 @@ async function sendWhatsAppFile(
     enrollment_id: en?.id ?? null,
     payload: {
       source: "inbox_reply", type, media: true,
-      ...(acc.provider === "wati" ? { wati_id: r.messageId, wati_message_id: r.messageId } : { wamid: r.wamid, meta_media_id: r.mediaId ?? null }),
+      wamid: r.wamid, meta_media_id: r.mediaId ?? null,
       caption: caption || null, file_name: fileName, mime: file.type || null, ...(voice ? { voice: true } : {}),
     },
   }).select("*").single().then((r) => r), spendCredits(db, userId)]);
@@ -558,27 +499,18 @@ async function sendEmailFromMailbox(db: SupabaseClient, userId: string, member: 
   return out.inbox;
 }
 
-/**
- * Reacción con emoji desde la Bandeja (solo Meta directo). La API de WATI no
- * la permite (2026-10-01, docs/OMNICANAL.md): con un mensaje de WATI se
- * responde 410 como siempre.
- */
+/** Reacción con emoji desde la Bandeja (mensajes con WAMID). */
 async function sendReaction(db: SupabaseClient, userId: string, id: string, emojiIn: unknown): Promise<Json> {
   if (!UUID_RE.test(id)) throw new HttpError("id inválido", 400);
   const emoji = String(emojiIn ?? "");
-  if (!wati.isReactionEmoji(emoji)) throw new HttpError("Elige un solo emoji.", 400, "reaction_invalid");
+  if (!waPolicy.isReactionEmoji(emoji)) throw new HttpError("Elige un solo emoji.", 400, "reaction_invalid");
   const { data: target } = await db.from("inbox_messages")
     .select("id, user_id, member_id, channel, provider, provider_message_id, contact_ref, campaign_id, enrollment_id, payload")
     .eq("id", id).eq("user_id", userId).maybeSingle();
   if (!target) throw new HttpError("El mensaje no existe o no es tuyo.", 404);
   const wamid = whatsapp.reactableWamid(target);
   if (!wamid) {
-    throw new HttpError(
-      target.provider === "wati"
-        ? "WATI no permite reaccionar desde su API. Reacciona desde la bandeja de WATI."
-        : "A este mensaje no se le puede reaccionar.",
-      410, "reaction_unsupported",
-    );
+    throw new HttpError("A este mensaje no se le puede reaccionar.", 410, "reaction_unsupported");
   }
   const { data: acc } = await db.from("channel_accounts").select("*").eq("user_id", userId).eq("provider", "meta").maybeSingle();
   if (!acc || acc.status !== "connected") throw new HttpError("WhatsApp no está conectado.", 428, "whatsapp_not_connected");
@@ -746,57 +678,10 @@ async function serveMedia(db: SupabaseClient, userId: string, id: string, cors: 
   const pl = msg.payload ?? {};
   const type = String(pl.type ?? "");
   if (msg.channel === "linkedin" && msg.provider === "unipile") return await serveLinkedinMedia(db, userId, msg, cors, index);
-  if (msg.channel !== "whatsapp" || !["wati", "meta"].includes(msg.provider) || !wati.isMediaType(type)) {
+  if (msg.channel !== "whatsapp" || msg.provider !== "meta" || !waPolicy.isMediaType(type)) {
     return json({ error: "not_media", message: "Este mensaje no trae un archivo." }, 400, cors);
   }
-  if (msg.provider === "meta") return await serveMetaMedia(db, userId, msg, cors);
-  const { data: acc } = await db.from("channel_accounts").select("status, secret, config").eq("user_id", userId).eq("provider", "wati").maybeSingle();
-  if (!acc || acc.status !== "connected" || !acc.secret) {
-    return json({ error: "whatsapp_not_connected", message: "Conecta WhatsApp para ver los archivos." }, 428, cors);
-  }
-  const creds: wati.WatiCreds = { endpoint: acc.config?.endpoint, token: acc.secret };
-  const pmid = String(msg.provider_message_id ?? "");
-  let watiId: string | null = pl.wati_id ? String(pl.wati_id) : (pmid.startsWith("wati:") ? pmid.slice(5) : null);
-  const fileName: string | null = pl.media_file ? String(pl.media_file) : null;
-
-  let got: { bytes: Uint8Array<ArrayBuffer>; header: string | null } | null = null;
-  let lastErr: unknown = null;
-  const tryId = async (mid: string) => {
-    try { got = await wati.getMediaByMessageId(creds, mid); } catch (e) { lastErr = e; }
-  };
-  if (watiId) await tryId(watiId);
-  if (!got && fileName) {
-    try { got = await wati.getMediaByFileName(creds, fileName); } catch (e) { lastErr = e; }
-  }
-  if (!got && !watiId) {
-    // Fila vieja: buscar el id en el historial de WATI y recordarlo.
-    try {
-      watiId = await wati.findInboundMessageId(creds, msg.contact_ref, type, msg.sent_at, pmid.startsWith("wamid.") ? pmid : null, msg.direction === "out");
-    } catch (e) { lastErr = e; }
-    if (watiId) {
-      await db.from("inbox_messages").update({ payload: { ...pl, media: true, wati_id: watiId } }).eq("id", msg.id).eq("user_id", userId);
-      await tryId(watiId);
-    }
-  }
-  if (!got) {
-    const e = lastErr as { status?: number; message?: string } | null;
-    console.error("[inbox-send] media", msg.id, e?.status, e?.message);
-    const status = e?.status === 413 ? 413 : 404;
-    return json({
-      error: "media_unavailable",
-      message: status === 413 ? "El archivo es demasiado grande para mostrarlo aquí: ábrelo en WATI." : "WATI no entregó este archivo (puede haber vencido): ábrelo en WATI.",
-    }, status, cors);
-  }
-  const { bytes, header } = got as { bytes: Uint8Array<ArrayBuffer>; header: string | null };
-  return new Response(bytes, {
-    status: 200,
-    headers: {
-      ...cors,
-      "Content-Type": wati.sniffMediaType(bytes, type, header),
-      "Cache-Control": "private, max-age=86400",
-      "Access-Control-Expose-Headers": "Content-Type",
-    },
-  });
+  return await serveMetaMedia(db, userId, msg, cors);
 }
 
 /**
@@ -860,7 +745,7 @@ async function serveMetaMedia(db: SupabaseClient, userId: string, msg: Json, cor
       status: 200,
       headers: {
         ...cors,
-        "Content-Type": wati.sniffMediaType(bytes, String(pl.type ?? ""), mime),
+        "Content-Type": waPolicy.sniffMediaType(bytes, String(pl.type ?? ""), mime),
         "Cache-Control": "private, max-age=86400",
         "Access-Control-Expose-Headers": "Content-Type",
       },
@@ -909,8 +794,6 @@ Deno.serve(async (req) => {
   try {
     if (body?.action === "media") return await serveMedia(db, user.id, String(body.id ?? ""), cors, Number(body.index ?? 0) || 0);
 
-    if (body?.action === "sync_wati") return json(await syncWati(db, user.id), 200, cors);
-
     if (body?.action === "sync_all") return json(await syncAll(db, user.id), 200, cors);
 
     if (body?.action === "mark_read") {
@@ -945,7 +828,7 @@ Deno.serve(async (req) => {
         .update({ member_id: memberId })
         .eq("user_id", user.id)
         .eq("channel", channel)
-        .in("contact_ref", channel === "whatsapp" && wati.digits(ref) ? wati.phoneVariants(ref) : [ref])
+        .in("contact_ref", channel === "whatsapp" && waPolicy.digits(ref) ? waPolicy.phoneVariants(ref) : [ref])
         .is("member_id", null)
         .select("id");
       if (error) throw new HttpError(error.message, 500);
@@ -955,7 +838,7 @@ Deno.serve(async (req) => {
     const channel = String(body?.channel ?? "");
     if (channel === "linkedin") {
       const liFile: File | null = body?.file instanceof File ? body.file : null;
-      if (liFile && liFile.size > wati.SEND_FILE_MAX_BYTES) return json({ error: "linkedin_file_too_large", message: "Envía archivos de hasta 16 MB por LinkedIn." }, 413, cors);
+      if (liFile && liFile.size > waPolicy.SEND_FILE_MAX_BYTES) return json({ error: "linkedin_file_too_large", message: "Envía archivos de hasta 16 MB por LinkedIn." }, 413, cors);
       const row = await sendLinkedin(db, user.id, String(body?.member_id ?? ""), String(body?.contact_ref ?? "").trim().slice(0, 300), String(body?.body ?? "").replace(/\r\n/g, "\n").trim().slice(0, 8000),
         liFile ? { file: liFile, voice: String(body?.voice ?? "") === "1" } : null);
       if (!row) {
@@ -973,14 +856,14 @@ Deno.serve(async (req) => {
     // catálogo (px_hola_1_v3_<hash>_r2, welcome_message_v2…) coincidía nunca.
     const template = String(body?.template ?? "").trim().slice(0, 512);
     if (memberId && !UUID_RE.test(memberId)) return json({ error: "member_id inválido" }, 400, cors);
-    if (!memberId && !(channel === "whatsapp" && wati.digits(contactRef))) return json({ error: "member_id inválido" }, 400, cors);
+    if (!memberId && !(channel === "whatsapp" && waPolicy.digits(contactRef))) return json({ error: "member_id inválido" }, 400, cors);
     let file: File | null = body?.file instanceof File ? body.file : null;
     if (file && channel !== "whatsapp") return json({ error: "Los archivos solo se envían por WhatsApp." }, 400, cors);
     const voice = !!file && String(body?.voice ?? "") === "1";
     // Chrome y Edge graban las notas de voz en WebM, que WhatsApp no acepta:
     // se cambia el contenedor a Ogg (mismo audio Opus, sin recodificar).
     if (file && isWebmAudio(file.type, file.name)) {
-      if (file.size > wati.SEND_FILE_MAX_BYTES) {
+      if (file.size > waPolicy.SEND_FILE_MAX_BYTES) {
         return json({ error: "whatsapp_file_too_large", message: "WhatsApp acepta audios de hasta 16 MB." }, 413, cors);
       }
       try {
@@ -1211,19 +1094,16 @@ function linkedinFileLabel(out: unipile.OutFile): string {
   return ({ image: "📷 Foto", video: "🎬 Video", audio: "🎤 Audio", voice: "🎤 Audio", document: "📄 Documento" } as Record<string, string>)[linkedinFileKind(out)];
 }
 
-/** Un pase de sincronización del historial de WATI para la cuenta del usuario. */
-const WATI_SYNC_COOLDOWN_MS = 2 * 60 * 1000;
 /**
- * «Sincronizar todo»: WhatsApp aquí mismo y, en paralelo, email y LinkedIn
- * llamando a campaign-run (que es quien sabe leer Apollo y Dripify) con la
- * service role y `sync_user`. Cada canal falla por separado: uno caído no
- * impide los otros.
+ * «Sincronizar todo»: email y LinkedIn llamando a campaign-run (que es quien
+ * sabe leer Apollo y Dripify) y a mailbox-sync, con la service role y
+ * `sync_user`. WhatsApp no necesita sincronizar: Meta reintenta sus webhooks
+ * hasta 7 días. Cada canal falla por separado.
  */
-async function syncAll(db: SupabaseClient, userId: string): Promise<Json> {
+async function syncAll(_db: SupabaseClient, userId: string): Promise<Json> {
   const fnUrl = `${Deno.env.get("SUPABASE_URL")}/functions/v1/campaign-run`;
   const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-  const [wati, rest, mbx] = await Promise.all([
-    syncWati(db, userId).catch((e) => ({ inserted: 0, error: String((e as Error)?.message ?? e).slice(0, 200) } as Json)),
+  const [rest, mbx] = await Promise.all([
     fetch(fnUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${serviceKey}` },
@@ -1239,25 +1119,5 @@ async function syncAll(db: SupabaseClient, userId: string): Promise<Json> {
   ]);
   const errors = { ...(rest.errors ?? {}) };
   if (Array.isArray(mbx?.errors) && mbx.errors.length) errors.email = [errors.email, ...mbx.errors].filter(Boolean).join(" · ").slice(0, 300);
-  return { whatsapp: wati, email: (rest.email ?? 0) + (mbx?.replies ?? 0) + (mbx?.bounces ?? 0), linkedin: rest.linkedin ?? 0, errors };
-}
-
-async function syncWati(db: SupabaseClient, userId: string): Promise<Json> {
-  const { data: acc } = await db.from("channel_accounts").select("id, user_id, status, secret, config").eq("user_id", userId).eq("provider", "wati").maybeSingle();
-  if (!acc || acc.status !== "connected") {
-    // WhatsApp directo con Meta no necesita esta red de seguridad: Meta
-    // reintenta sus webhooks hasta 7 días (y no hay API de historial).
-    const { data: m } = await db.from("channel_accounts").select("id").eq("user_id", userId).eq("provider", "meta").eq("status", "connected").maybeSingle();
-    if (m) return { conversations: 0, inserted: 0, pending: 0, error: null, at: new Date().toISOString(), provider: "meta" };
-    return { conversations: 0, inserted: 0, pending: 0, error: "WhatsApp no está conectado.", at: null };
-  }
-  const last = acc.config?.history_sync;
-  if (last?.at && Date.now() - Date.parse(last.at) < WATI_SYNC_COOLDOWN_MS) return { ...last, cached: true };
-  const started = Date.now();
-  const r = await syncWatiHistory(db, acc, started + 60_000, Number(last?.next) || 0);
-  const stamp = { ...r, at: new Date().toISOString(), ms: Date.now() - started, by: "inbox" };
-  // Solo la clave history_sync: el webhook pudo sellar send_block o
-  // config.webhook mientras tanto.
-  await patchChannelConfig(db, acc.id, { history_sync: stamp });
-  return stamp;
+  return { email: (rest.email ?? 0) + (mbx?.replies ?? 0) + (mbx?.bounces ?? 0), linkedin: rest.linkedin ?? 0, errors };
 }

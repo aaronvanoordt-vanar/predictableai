@@ -32,7 +32,7 @@ import { buildMime, newMessageId, normalizeMessageId } from "./email-mime.ts";
 import { imapLocate } from "./imap.ts";
 import { accessToken, MailboxRow, sendMime } from "./mailbox.ts";
 import { openSecret } from "./mailbox-secret.ts";
-import * as wati from "./wati.ts";
+import * as waPolicy from "./whatsapp-policy.ts";
 import * as whatsapp from "./whatsapp.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -355,7 +355,7 @@ export async function whatsappTick(db: SupabaseClient, now: Date, deadline: numb
     if (Date.now() > deadline || out.openers >= 20) break;
     const w = whatsappWarmupOf(acc);
     // Una cuenta bloqueada o con la calidad en rojo no calienta: sería sumarle envíos a un número en riesgo.
-    if (wati.activeAccountBlock(acc.config, now) || String(acc.config?.quality?.rating ?? "").toUpperCase() === "RED") continue;
+    if (waPolicy.activeAccountBlock(acc.config, now) || String(acc.config?.quality?.rating ?? "").toUpperCase() === "RED") continue;
     const tpl = whatsapp.findTemplate(acc, w.template_name);
     const problem = guard.warmupTemplateProblem(tpl) ?? (acc.provider === "meta" ? whatsapp.metaTemplateProblem(tpl) : null);
     if (problem) { if (w.error !== problem) await patchGuard(db, acc, { warmup: { ...(acc.config?.guard?.warmup ?? {}), error: problem } }); continue; }
@@ -377,8 +377,8 @@ export async function whatsappTick(db: SupabaseClient, now: Date, deadline: numb
     try {
       const r = await whatsapp.sender(acc).sendTemplate({
         phone: digits(seed.address), template: tpl,
-        params: guard.warmupTemplateParams(wati.templateVariables(tpl.body), String(seed.label ?? "")),
-        localId: rowId, broadcastName: `px_warmup_${rowId.slice(0, 8)}`,
+        params: guard.warmupTemplateParams(waPolicy.templateVariables(tpl.body), String(seed.label ?? "")),
+        localId: rowId,
       });
       await db.from("warmup_messages").insert({ ...base, message_id: r.messageId, provider_message_id: r.wamid, status: "sent" });
       if (w.error) await patchGuard(db, acc, { warmup: { ...(acc.config?.guard?.warmup ?? {}), error: null } });

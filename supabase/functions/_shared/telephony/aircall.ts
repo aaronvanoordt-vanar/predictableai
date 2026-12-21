@@ -4,7 +4,7 @@
  * Con las credenciales de API de la empresa (Basic api_id:api_token,
  * https://api.aircall.io/v1). El OAuth de Aircall es para apps del
  * marketplace y exige aprobación de partner: hasta tenerla, el cliente pega
- * su API ID y token (mismo patrón que WATI y Dripify).
+ * su API ID y token (mismo patrón que Dripify).
  *   • clic para llamar: POST /v1/users/:id/calls { number_id, to } (204). La
  *     app de Aircall del usuario marca; el usuario tiene que tener asignado
  *     ese número.

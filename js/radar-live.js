@@ -23,7 +23,6 @@
  *                  en lenguaje natural. Activar = corren solos por pg_cron.
  *   Investigación  la investigación puntual de siempre (js/radar.js), montada
  *                  en #radar-puntual-shell.
- *   Avisos         WhatsApp con las señales nuevas por encima de un umbral.
  *
  * Backend: radar-plan (plan) y radar-monitor (motor). Este módulo lee
  * radar_plans / radar_detectors / radar_signals con RLS de dueño y solo
@@ -77,7 +76,7 @@
 
   const state = {
     user: null,
-    tab: 'signals',        // 'signals' | 'plan' | 'champions' | 'puntual' | 'alerts'
+    tab: 'signals',        // 'signals' | 'plan' | 'champions' | 'puntual'
     loading: true,
     loaded: false,
     busy: '',              // etiqueta de la acción en curso
@@ -86,7 +85,6 @@
     plan: null,
     detectors: [],
     signals: [],
-    profile: null,
     availability: null,    // lo devuelve radar-plan/generate
     // Filtros del feed. det/country/industry son multivalor de tres estados
     // (neutral / 'in' / 'out'): ver la sección "Filtros multivalor".
@@ -105,7 +103,6 @@
     driveStop: false,
     channel: null,
     renderTimer: null,
-    settings: null,        // borrador de la pestaña Avisos
     // Lote diario: Nuevas muestra solo lo entregado (surfaced_at), hasta
     // DAILY_BATCH por día; el resto queda en reserva hasta que el usuario
     // pide otras. batch = respuesta de radar_surface_signals; null = la
@@ -189,16 +186,14 @@
       // Con el lote activo no se traen las de reserva (pueden ser cientos).
       let sigQ = sb.from('radar_signals').select('*').eq('user_id', state.user.id);
       if (batched) sigQ = sigQ.or('status.neq.new,surfaced_at.not.is.null');
-      const [plan, dets, sigs, prof] = await Promise.all([
+      const [plan, dets, sigs] = await Promise.all([
         sb.from('radar_plans').select('*').eq('user_id', state.user.id).maybeSingle(),
         sb.from('radar_detectors').select('*').eq('user_id', state.user.id).order('weight', { ascending: false }),
         sigQ.order('score', { ascending: false }).order('last_seen_at', { ascending: false }).limit(400),
-        sb.from('profiles').select('radar_whatsapp_phone, radar_notify_min_score, radar_notify_every_hours, radar_notified_at, phone').eq('id', state.user.id).maybeSingle(),
       ]);
       state.plan = plan.data || null;
       state.detectors = dets.data || [];
       state.signals = sigs.data || [];
-      state.profile = prof.data || null;
       await loadChampions();
       state.loaded = true;
       state.error = '';
@@ -763,24 +758,6 @@
     render();
   }
 
-  async function saveSettings() {
-    const f = state.settings || {};
-    const phone = String(f.phone || '').replace(/[^\d+]/g, '');
-    if (phone && phone.replace(/\D/g, '').length < 8) { state.error = 'Escribe el número con código de país, ej. +52 55 1234 5678.'; render(); return; }
-    await run('Guardando…', async () => {
-      const patch = {
-        radar_whatsapp_phone: phone || null,
-        radar_notify_min_score: Math.max(0, Math.min(100, Number(f.minScore) || 0)),
-        radar_notify_every_hours: Math.max(1, Math.min(168, Number(f.every) || 24)),
-      };
-      const { error } = await global.supabaseClient.from('profiles').update(patch).eq('id', state.user.id);
-      if (error) throw new Error(error.message);
-      state.profile = Object.assign(state.profile || {}, patch);
-      state.settings = null;
-      state.notice = phone ? 'Listo: te avisamos por WhatsApp al ' + phone + '.' : 'Avisos por WhatsApp desactivados.';
-    });
-  }
-
   // ── Render ───────────────────────────────────────────────────────────────
 
   function render() {
@@ -804,7 +781,7 @@
       return;
     }
     const focus = captureFocus(body);
-    body.innerHTML = noticeHtml() + (state.tab === 'plan' ? planHtml() : state.tab === 'alerts' ? alertsHtml() : state.tab === 'champions' ? championsHtml() : signalsHtml());
+    body.innerHTML = noticeHtml() + (state.tab === 'plan' ? planHtml() : state.tab === 'champions' ? championsHtml() : signalsHtml());
     restoreFocus(body, focus);
     if (global.creditCosts && typeof global.creditCosts.decorate === 'function') global.creditCosts.decorate(body);
   }
@@ -877,7 +854,6 @@
       tab('plan', 'Plan de señales', state.detectors.filter((d) => d.enabled).length || '') +
       tab('champions', 'Champions', championsBadge()) +
       tab('puntual', 'Investigación puntual', '') +
-      tab('alerts', 'Avisos', state.profile && state.profile.radar_whatsapp_phone ? '✓' : '') +
       (global.AIEngine && state.tab === 'plan' ? '<div class="rl-tabs-right"><div data-ai-engine="radar" data-ai-engine-compact="1"></div></div>' : '') +
       '</div>';
   }
@@ -1525,32 +1501,6 @@
       '<button class="btn btn-ghost btn-sm" data-act="add-close">Cancelar</button></div></div>';
   }
 
-  // ── Avisos ──
-
-  function alertsHtml() {
-    const p = state.profile || {};
-    if (!state.settings) {
-      state.settings = {
-        phone: p.radar_whatsapp_phone || '',
-        minScore: p.radar_notify_min_score != null ? p.radar_notify_min_score : 70,
-        every: p.radar_notify_every_hours || 24,
-      };
-    }
-    const f = state.settings;
-    return '<div class="card rl-planbox">' +
-      '<div class="rl-plan-t">Avisos por WhatsApp</div>' +
-      '<div class="rl-hero-s">Cuando el motor encuentre señales nuevas por encima de tu umbral, te mandamos un WhatsApp con cuántas son y la mejor. Los avisos salen desde el número de Predictable, no desde tu canal de campañas.</div>' +
-      '<div class="rl-add-grid">' +
-      '<div class="rl-field"><label class="rl-lbl">Tu WhatsApp (con código de país)</label><input class="rl-input" type="tel" data-act="set-phone" value="' + esc(f.phone) + '" placeholder="+52 55 1234 5678">' +
-      (!f.phone && p.phone ? '<div class="rl-hint">Tu perfil tiene el ' + esc(p.phone) + '. <button class="rl-link" data-act="use-profile-phone">Usar ese</button></div>' : '<div class="rl-hint">Déjalo vacío para no recibir avisos.</div>') + '</div>' +
-      '<div class="rl-field"><label class="rl-lbl">Avísame solo con puntaje ≥ <b>' + esc(f.minScore) + '</b></label><input type="range" min="0" max="100" step="5" value="' + esc(f.minScore) + '" data-act="set-min"><div class="rl-hint">80+ = solo lo muy fuerte · 60 = casi todo lo relevante.</div></div>' +
-      '<div class="rl-field"><label class="rl-lbl">Frecuencia máxima</label><select class="rl-select" data-act="set-every">' +
-      [[1, 'cada hora si hay algo nuevo'], [6, 'cada 6 horas'], [12, 'dos veces al día'], [24, 'una vez al día'], [72, 'cada 3 días'], [168, 'una vez a la semana']].map((c) => '<option value="' + c[0] + '"' + (Number(f.every) === c[0] ? ' selected' : '') + '>' + c[1] + '</option>').join('') + '</select></div>' +
-      '</div>' +
-      '<div class="rl-hero-btns"><button class="btn btn-primary btn-sm" data-act="save-settings"' + (state.busy ? ' disabled' : '') + '>Guardar</button>' +
-      (p.radar_notified_at ? '<span class="rl-muted rl-xs">Último aviso ' + esc(relTime(p.radar_notified_at)) + '</span>' : '') + '</div></div>';
-  }
-
   // ── Eventos ──────────────────────────────────────────────────────────────
 
   function bind(el) {
@@ -1614,8 +1564,6 @@
         case 'fq-off': state.filters.q = ''; render(); break;
         case 'fclear-all': clearFilters(); render(); break;
         case 'go-lists': { const n = document.querySelector('.nav-item[data-page="pro-main"][data-pros-tab="listas"]'); if (n) n.click(); break; }
-        case 'use-profile-phone': state.settings.phone = (state.profile && state.profile.phone) || ''; render(); break;
-        case 'save-settings': saveSettings(); break;
         case 'ch-enable': championDetectorPost({ enabled: true }, 'Activando…'); break;
         case 'ch-accept': watchUpdate(id, { state: 'active', next_check_at: new Date().toISOString() }); break;
         case 'ch-accept-all': {
@@ -1667,7 +1615,6 @@
       else if (act === 'det-max-companies') { const d = state.detectors.find((x) => x.id === id); if (d) patchDetector(id, { config: Object.assign({}, d.config || {}, { max_companies: Number(t.value) || DEFAULT_MAX_COMPANIES }) }).then(render); }
       else if (act === 'plan-max-companies') { const n = Number(t.value); if (n) Promise.all(state.detectors.map((d) => patchDetector(d.id, { config: Object.assign({}, d.config || {}, { max_companies: n }) }))).then(render); }
       else if (act === 'add-kind') { state.addForm.kind = t.value; render(); }
-      else if (act === 'set-every') { state.settings.every = Number(t.value) || 24; }
       else if (act === 'ch-enabled') { championDetectorPost({ enabled: t.checked }); }
       else if (act === 'ch-recheck') { championDetectorPost({ config: { recheck_days: Number(t.value) } }); }
       else if (act === 'ch-cap') { championDetectorPost({ config: { max_checks_month: Number(t.value) } }); }
@@ -1686,11 +1633,9 @@
       else if (act === 'fq') { state.filterQ = t.value; scheduleRender(); }
       else if (act === 'filter-score') { const b = t.closest('.rl-range') && t.closest('.rl-range').querySelector('b'); if (b) b.textContent = t.value; }
       else if (act === 'det-weight') { const b = t.closest('.rl-range') && t.closest('.rl-range').querySelector('b'); if (b) b.textContent = t.value; }
-      else if (act === 'set-phone') state.settings.phone = t.value;
       else if (act === 'ch-f') { state.champions.form[t.getAttribute('data-k')] = t.value; }
       else if (act === 'ch-draft-body') { (state.drafts[t.getAttribute('data-id')] || {}).body = t.value; }
       else if (act === 'ch-draft-subject') { (state.drafts[t.getAttribute('data-id')] || {}).subject = t.value; }
-      else if (act === 'set-min') { state.settings.minScore = Number(t.value) || 0; const b = t.closest('.rl-field') && t.closest('.rl-field').querySelector('b'); if (b) b.textContent = t.value; }
     });
   }
 

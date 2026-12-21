@@ -3,7 +3,7 @@
  * WhatsApp (texto o botón de respuesta rápida de la plantilla).
  *
  * Lo llama `recordInbound` (_shared/whatsapp-inbound.ts) con cada entrante,
- * por WATI o por Meta directo. Solo actúa si ese número
+ * por WhatsApp (Meta). Solo actúa si ese número
  * tiene una reunión viva agendada desde la agenda (y ya recibió algún aviso):
  *   • «Confirmo» / «Sí, ahí estaré»   → confirmation = confirmed.
  *   • «Reprogramar» / «no puedo»       → reschedule_requested + le responde con
@@ -14,7 +14,7 @@
  * Cualquier otro mensaje no cambia nada. Nunca lanza.
  */
 
-import { digits } from "./wati.ts";
+import { digits } from "./whatsapp-policy.ts";
 import { classifyReminderReply, manageUrl, PUBLIC_APP_URL } from "./booking.ts";
 import { sendWhatsAppText } from "./booking-notify.ts";
 

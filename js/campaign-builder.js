@@ -55,10 +55,10 @@
     { n: 3, label: 'Mensajes' },
     { n: 4, label: 'Revisar y lanzar' },
   ];
-  // Estados de los que Meta no vuelve. Espejo de TEMPLATE_DEAD en
-  // supabase/functions/_shared/wati.ts y js/campaigns.js.
+  // Estados de los que Meta no vuelve. Espejo de TEMPLATE_DEAD en el motor
+  // (supabase/functions/_shared/) y js/campaigns.js.
   var TEMPLATE_DEAD = /reject|error|paused|disabled|delet|archiv/i;
-  var NEED_KEY = { wati: 'whatsapp', dripify: 'linkedin', apollo: 'email' };  // necesidad del nodo → canal de la UI
+  var NEED_KEY = { dripify: 'linkedin', apollo: 'email' };  // necesidad del nodo → canal de la UI
   var ICONS = {
     whatsapp: '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 16.5l1-3.2A6.5 6.5 0 1 1 7 15.6z"/><path d="M7.8 7.8c0 2.4 2 4.4 4.4 4.4l.9-1.2-1.6-.8-.7.6a3.3 3.3 0 0 1-1.6-1.6l.6-.7-.8-1.6z"/></svg>',
     email: '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="15" height="11" rx="2"/><path d="M3 6l7 5 7-5"/></svg>',
@@ -515,7 +515,7 @@
 
     var existing = o.campaign || null;
     var senderInfo = o.senderInfo || { name: '', role: '', company: '' };
-    var watiSender = o.wati && o.wati.config && o.wati.config.sender;
+    var waSender = o.whatsapp && o.whatsapp.config && o.whatsapp.config.sender;
     var draft = existing ? clone(existing) : {
       id: null,
       name: '',
@@ -529,9 +529,9 @@
       send_days: defaultWindow().days,
       daily_caps: { whatsapp: 50, email: 80 },
       sender: {
-        name: (watiSender && watiSender.name) || senderInfo.name || '',
-        role: (watiSender && watiSender.role) || senderInfo.role || '',
-        company: (watiSender && watiSender.company) || senderInfo.company || '',
+        name: (waSender && waSender.name) || senderInfo.name || '',
+        role: (waSender && waSender.role) || senderInfo.role || '',
+        company: (waSender && waSender.company) || senderInfo.company || '',
         email_account_id: (o.defaultEmailAccount && o.defaultEmailAccount.id) || '', email: (o.defaultEmailAccount && o.defaultEmailAccount.email) || '',
       },
     };
@@ -541,7 +541,7 @@
     // plantilla que esa ranura enviaba, así el usuario ve cuál es y la cambia.
     // Una ranura sin plantilla detrás queda sin elegir: la validación la pide.
     (function () {
-      var items = (o.wati && o.wati.config && o.wati.config.templates && o.wati.config.templates.items) || {};
+      var items = (o.whatsapp && o.whatsapp.config && o.whatsapp.config.templates && o.whatsapp.config.templates.items) || {};
       L.actions(draft.flow).forEach(function (a) {
         var slot = a.settings && a.settings.template_slot;
         if (!slot || a.content.kind !== 'template') return;
@@ -663,7 +663,7 @@
     }
 
     // ── disponibilidad de canales ──
-    function watiOk() { return o.channelConnected ? !!o.channelConnected('whatsapp') : !!(o.wati && o.wati.status === 'connected'); }
+    function waOk() { return o.channelConnected ? !!o.channelConnected('whatsapp') : !!(o.whatsapp && o.whatsapp.status === 'connected'); }
     function dripifyOk() { return o.channelConnected ? !!o.channelConnected('linkedin') : !!(o.dripify && o.dripify.status === 'connected'); }
     function dripifyCampaigns() { return (o.dripify && o.dripify.config && o.dripify.config.campaigns) || []; }
     // LinkedIn nativo (Unipile): la cuenta de LinkedIn propia conectada.
@@ -732,12 +732,12 @@
     }
     // Catálogo completo del tenant (lo sincroniza channel-connect `sync_templates`).
     // No hay plantillas predeterminadas: cada paso elige la suya.
-    function watiCatalogue() { return (o.wati && o.wati.config && o.wati.config.templates && o.wati.config.templates.all) || []; }
+    function waCatalogue() { return (o.whatsapp && o.whatsapp.config && o.whatsapp.config.templates && o.whatsapp.config.templates.all) || []; }
     /** Plantilla elegida para un paso (settings.template_name), o null si no hay o ya no existe. */
     function stepTemplate(a) {
       var nm = L.templateName(a);
       if (!nm) return null;
-      return watiCatalogue().find(function (t) { return t.name === nm; }) || null;
+      return waCatalogue().find(function (t) { return t.name === nm; }) || null;
     }
     /** ¿Los emails de esta campaña salen por buzones propios (no por Apollo)? */
     function usesMailboxes() { return !!(o.usesMailboxes && o.usesMailboxes(st.draft.sender || {})); }
@@ -748,7 +748,7 @@
     function needOk(need) {
       if (!need) return true;
       if (o.channelConnected) return !!o.channelConnected(NEED_KEY[need] || need);
-      if (need === 'wati') return watiOk();
+      if (need === 'whatsapp') return waOk();
       if (need === 'dripify') return dripifyOk();
       if (need === 'apollo') return apolloOk();
       return true;
@@ -771,7 +771,7 @@
       L.actions(st.draft.flow).forEach(function (a) {
         var list = [];
         if (a.channel === 'whatsapp') {
-          if (!watiOk()) list.push('WhatsApp sin conectar');
+          if (!waOk()) list.push('WhatsApp sin conectar');
           else if (a.content.kind === 'template') {
             var t = stepTemplate(a);
             // Sin plantilla elegida ya lo marca la validación ("elige una plantilla").
@@ -922,7 +922,7 @@
       var hasLi = L.actions(st.draft.flow).some(function (a) { return a.channel === 'linkedin_connect'; });
       if (hasLi && dripifyOk()) check = 'linkedin_connected';
       else if (L.actions(st.draft.flow).some(function (a) { return a.channel === 'email'; }) && apolloOk()) check = 'email_opened';
-      else if (L.actions(st.draft.flow).some(function (a) { return a.channel === 'whatsapp'; }) && watiOk()) check = 'whatsapp_read';
+      else if (L.actions(st.draft.flow).some(function (a) { return a.channel === 'whatsapp'; }) && waOk()) check = 'whatsapp_read';
       return { id: L.newId(), type: 'condition', check: check, delay: { mode: 'after_prev', days: 2, hours: 0 }, yes: [], no: [] };
     }
     function insertNode(kind) {
@@ -1199,7 +1199,7 @@
     function joinAnd(arr) { return global.i18n && global.i18n.list ? global.i18n.list(arr) : arr.join(' y '); }
     function channelSummary() {
       var parts = [];
-      parts.push('WhatsApp ' + (watiOk() ? 'sí' : 'no'));
+      parts.push('WhatsApp ' + (waOk() ? 'sí' : 'no'));
       parts.push('email ' + (apolloOk() ? 'sí' : 'no'));
       parts.push('LinkedIn ' + (dripifyOk() ? 'sí' : 'no'));
       return parts.join(', ');
@@ -1580,7 +1580,7 @@
         // primero y luego las que Meta sigue revisando. Ninguna viene elegida
         // de antemano: cada paso escoge la suya.
         tsel.appendChild(h('option', { value: '', text: 'Elige una plantilla…', selected: !chosen }));
-        var cat = watiCatalogue().filter(function (t) { return t && t.name; });
+        var cat = waCatalogue().filter(function (t) { return t && t.name; });
         var approved = cat.filter(function (t) { return /approved/i.test(String(t.status || '')); });
         var pending = cat.filter(function (t) { return !/approved/i.test(String(t.status || '')) && !TEMPLATE_DEAD.test(String(t.status || '')); });
         function addGroup(label, list, suffix) {
@@ -1601,7 +1601,7 @@
         }
         box.appendChild(tsel);
         var t = stepTemplate(node);
-        if (!watiOk()) box.appendChild(h('div', { class: 'cb-warn', text: 'Conecta WhatsApp para usar tus plantillas.' }));
+        if (!waOk()) box.appendChild(h('div', { class: 'cb-warn', text: 'Conecta WhatsApp para usar tus plantillas.' }));
         else if (!cat.length) box.appendChild(h('div', { class: 'cb-warn', text: 'No tienes plantillas en WhatsApp todavía. Créalas en Campañas → WhatsApp → "+ Nueva plantilla" y vuelve aquí a elegirla.' }));
         else if (!chosen) box.appendChild(h('div', { class: 'cb-hint', text: 'Elige qué plantilla se envía en este paso. Puedes usar una distinta en cada paso de WhatsApp de la cadencia.' }));
         else if (!t) box.appendChild(h('div', { class: 'cb-warn', text: 'Esta plantilla ya no está en tu cuenta de WhatsApp. Elige otra.' }));
@@ -1908,7 +1908,7 @@
       if (liAccs.length > 1) right.appendChild(linkedinAccountPicker(liAccs));
 
       var warns = [];
-      if (needs.whatsapp && !watiOk()) warns.push('WhatsApp no está conectado: esos pasos se reintentan cada 6 h hasta que lo conectes.');
+      if (needs.whatsapp && !waOk()) warns.push('WhatsApp no está conectado: esos pasos se reintentan cada 6 h hasta que lo conectes.');
       if (needs.linkedin && !dripifyOk() && !nativeOk()) warns.push('LinkedIn no está conectado: ese paso se reintenta cada 6 h hasta que lo conectes.');
       var unlinked = acts.filter(function (a) { return a.channel === 'linkedin_connect' && a.settings && a.settings.linkedin_campaign_id && !a.settings.dripify_campaign_id; });
       if (unlinked.length) warns.push('La campaña de LinkedIn «' + (unlinked[0].settings.linkedin_campaign_name || '') + '» aún no existe en Dripify: el paso espera (reintento cada hora) y se vincula solo cuando la crees allá con ese nombre.');

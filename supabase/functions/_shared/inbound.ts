@@ -363,7 +363,7 @@ export function whatsappUrl(number: string, template: string, lead?: Partial<Inb
 
 // ── Plantilla de respuesta automática ───────────────────────────────────────
 
-/** Valor de una variable de plantilla de WATI para este lead ("" si no se sabe). Mismo criterio que inbox-send. */
+/** Valor de una variable de plantilla de WhatsApp para este lead ("" si no se sabe). Mismo criterio que inbox-send. */
 export function templateValue(variable: string, lead: Partial<InboundLead>): string {
   const k = variable.toLowerCase();
   if (/^(name|nombre|first_name|1)$/.test(k)) return lead.first_name || "";

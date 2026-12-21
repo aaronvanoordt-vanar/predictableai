@@ -67,7 +67,7 @@
 
   // Copy para la UI (solo en el espejo JS).
   var CHANNEL_META = {
-    whatsapp:         { label: 'WhatsApp',            short: 'WA',       tone: 'green',  needs: 'wati' },
+    whatsapp:         { label: 'WhatsApp',            short: 'WA',       tone: 'green',  needs: 'whatsapp' },
     email:            { label: 'Email',               short: 'Email',    tone: 'blue',   needs: 'apollo' },
     linkedin_connect: { label: 'LinkedIn · conexión', short: 'Conexión', tone: 'teal',   needs: 'dripify' },
     linkedin_message: { label: 'LinkedIn · mensaje',  short: 'Mensaje LI', tone: 'teal',  needs: 'dripify' },
@@ -96,8 +96,8 @@
   var CONDITION_LABELS = {
     linkedin_connection_sent: { label: 'LinkedIn ya envió la solicitud', hint: 'Dripify confirmó que la invitación salió de tu cuenta. Útil para esperar a que salga antes de contar los días.', needs: 'dripify', after: 'linkedin' },
     linkedin_connected: { label: 'Aceptó la conexión de LinkedIn', hint: 'Lo reporta tu cuenta de LinkedIn vía Dripify. Necesita un paso de conexión antes.', needs: 'dripify', after: 'linkedin' },
-    whatsapp_delivered: { label: 'Le llegó el WhatsApp', hint: 'Doble check gris: WhatsApp entregó el mensaje. Si no llegó, ese número no tiene WhatsApp.', needs: 'wati', after: 'whatsapp' },
-    whatsapp_read: { label: 'Leyó el WhatsApp', hint: 'Doble check azul del WhatsApp.', needs: 'wati', after: 'whatsapp' },
+    whatsapp_delivered: { label: 'Le llegó el WhatsApp', hint: 'Doble check gris: WhatsApp entregó el mensaje. Si no llegó, ese número no tiene WhatsApp.', needs: 'whatsapp', after: 'whatsapp' },
+    whatsapp_read: { label: 'Leyó el WhatsApp', hint: 'Doble check azul del WhatsApp.', needs: 'whatsapp', after: 'whatsapp' },
     email_delivered: { label: 'El email salió y no rebotó', hint: 'Se envió y el proveedor no reportó rebote ni bloqueo. (Nadie confirma la entrega real de un correo: solo el rebote.)', needs: 'apollo', after: 'email' },
     email_opened: { label: 'Abrió el email', hint: 'Apertura registrada por el proveedor de email. Ojo: los filtros corporativos pueden abrirlo solos o bloquear el píxel.', needs: 'apollo', after: 'email' },
     email_bounced: { label: 'El email rebotó', hint: 'Rebote duro, rebote o bloqueo por spam. Sirve para saltar al teléfono en cuanto el correo muere.', needs: 'apollo', after: 'email' },
@@ -536,7 +536,7 @@
   function templates() {
     return [
       {
-        key: 'omnicanal', label: 'Omnicanal completo', needs: ['dripify', 'wati', 'apollo'],
+        key: 'omnicanal', label: 'Omnicanal completo', needs: ['dripify', 'whatsapp', 'apollo'],
         summary: 'Conexión por LinkedIn; si la acepta, mensaje por LinkedIn; si no, WhatsApp. Según lea o no el WhatsApp, recordatorio o email de apertura; después valor, y según abra o no, prueba social o último WhatsApp. Cierra con la última carta. En cuanto responda por cualquier canal, la cadencia se detiene y la conversación pasa a tu Bandeja.',
         build: function () { return { v: FLOW_VERSION, nodes: [
           A('linkedin_connect', D(0), { kind: 'ai', angle: 'apertura' }, {}),
@@ -554,7 +554,7 @@
         ] }; },
       },
       {
-        key: 'whatsapp_first', label: 'WhatsApp primero', needs: ['wati', 'apollo'],
+        key: 'whatsapp_first', label: 'WhatsApp primero', needs: ['whatsapp', 'apollo'],
         summary: 'WhatsApp con el email de refuerzo el mismo día; si lo leyó, otro WhatsApp; si no, un email de valor. Cierra con un último WhatsApp y la última carta. Tú eliges la plantilla de cada WhatsApp.',
         build: function () { return { v: FLOW_VERSION, nodes: [
           A('whatsapp', D(0), { kind: 'template' }),
