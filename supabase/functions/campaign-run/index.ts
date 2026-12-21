@@ -835,7 +835,12 @@ async function executeStep(ctx: Ctx, en: Json, campaign: Json, member: Json, ste
     const block = wati.activeAccountBlock(acc.config, ctx.now);
     if (block) throw new StepError(wati.accountBlockMessage(block.code), "hold");
     if (acc.config?.send_block?.code) {
-      if (ctx.watiProbed.has(en.user_id)) throw new StepError(wati.accountBlockMessage(String(acc.config.send_block.code)), "hold_short");
+      if (ctx.watiProbed.has(en.user_id)) {
+        // Soltado porque Meta ya aprobó el nombre: el lead no espera 1 h por
+        // gusto; el recibo de entrega de la prueba lo adelanta a ahora.
+        const msg = acc.config.send_block.released ? wati.ACCOUNT_BLOCK_PROBING_MESSAGE : wati.accountBlockMessage(String(acc.config.send_block.code));
+        throw new StepError(msg, "hold_short");
+      }
       ctx.watiProbed.add(en.user_id);
     }
     // Número de Meta con la calidad en rojo (o restringido): se retiene la
@@ -2143,6 +2148,10 @@ async function reconcileReceiptsAll(ctx: Ctx, deadline: number): Promise<number>
 // _shared/whatsapp.ts#syncMetaAccount escribe solo esas claves.
 
 const META_PHONE_CHECK_MS = 60 * 60 * 1000;
+// Con los envíos retenidos por el nombre visible (131037) se relee cada 10 min:
+// la aprobación de Meta suelta el bloqueo (syncMetaAccount) aunque el webhook
+// phone_number_name_update no llegue.
+const META_PHONE_BLOCKED_CHECK_MS = 10 * 60 * 1000;
 const META_TEMPLATES_CHECK_MS = 6 * 60 * 60 * 1000;
 // Con plantillas en revisión se relee cada pocos minutos: así el «Aprobada» de
 // Meta aparece solo, sin pulsar «Sincronizar» en Canales.
@@ -2154,7 +2163,8 @@ async function refreshMetaAll(ctx: Ctx, deadline: number): Promise<number> {
   for (const acc of (accounts ?? []) as Json[]) {
     if (Date.now() > deadline - 5_000) break;
     const at = acc.config?.meta_sync ?? {};
-    const phone = ctx.now.getTime() - (Date.parse(at.phone_at ?? "") || 0) >= META_PHONE_CHECK_MS;
+    const phoneEvery = acc.config?.send_block?.code ? META_PHONE_BLOCKED_CHECK_MS : META_PHONE_CHECK_MS;
+    const phone = ctx.now.getTime() - (Date.parse(at.phone_at ?? "") || 0) >= phoneEvery;
     const every = wati.hasPendingTemplates(acc.config?.templates?.all) ? TEMPLATES_PENDING_CHECK_MS : META_TEMPLATES_CHECK_MS;
     const templates = ctx.now.getTime() - (Date.parse(at.templates_at ?? "") || 0) >= every;
     if (!phone && !templates) continue;

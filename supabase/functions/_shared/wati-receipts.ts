@@ -32,6 +32,7 @@ import * as wati from "./wati.ts";
 import * as watiHistory from "./wati-history.ts";
 import { patchChannelConfig } from "./channel-config.ts";
 import * as waReach from "./wa-reachability.ts";
+import * as whatsapp from "./whatsapp.ts";
 
 // deno-lint-ignore no-explicit-any
 type Json = any;
@@ -59,9 +60,12 @@ export function inboxStatusRank(status: unknown): number {
 /** Un recibo de entrega prueba que Meta ya acepta los envíos: se levanta el bloqueo. */
 export async function clearAccountBlock(db: SupabaseClient, acc: Json) {
   if (!acc.config?.send_block) return;
+  const code = String(acc.config.send_block.code ?? "");
   const config = { ...acc.config };
   delete config.send_block;
   acc.config = (await patchChannelConfig(db, acc.id, {}, ["send_block"])) ?? config;
+  // Los demás leads retenidos salen en la próxima corrida, no en 1–6 h.
+  await whatsapp.wakeAccountBlockHolds(db, acc.user_id, code);
 }
 
 /** Sella / quita la marca de una plantilla en config.template_faults (releída justo antes). */

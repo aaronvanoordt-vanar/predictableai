@@ -379,3 +379,28 @@ Deno.test("listConversationMessagesAnyForm: prueba 521… si 52… viene vacío 
     globalThis.fetch = real;
   }
 });
+
+Deno.test("nameApprovalReleasesBlock: Meta aprobó el nombre → se suelta el 131037", () => {
+  const block = { code: "131037", at: "2026-12-21T16:36:00Z" };
+  assert(wati.nameApprovalReleasesBlock({ send_block: block, quality: { name_status: "APPROVED" } }));
+  assert(wati.nameApprovalReleasesBlock({ send_block: block, quality: { name_status: "available_without_review" } }));
+  // Nombre aún en revisión, rechazado o sin leer: el bloqueo sigue.
+  for (const st of ["PENDING_REVIEW", "DECLINED", "EXPIRED", "", undefined]) {
+    assertEquals(wati.nameApprovalReleasesBlock({ send_block: block, quality: { name_status: st } }), false, String(st));
+  }
+  // Ya soltado (se está probando): no se vuelve a soltar en cada lectura.
+  assertEquals(wati.nameApprovalReleasesBlock({ send_block: { ...block, released: "name_approved" }, quality: { name_status: "APPROVED" } }), false);
+  // Otro bloqueo o sin bloqueo: nada que soltar.
+  assertEquals(wati.nameApprovalReleasesBlock({ send_block: { code: "131999", at: block.at }, quality: { name_status: "APPROVED" } }), false);
+  assertEquals(wati.nameApprovalReleasesBlock({ quality: { name_status: "APPROVED" } }), false);
+});
+
+Deno.test("releasedAccountBlock: vence el plazo para probar un envío ya", () => {
+  const now = new Date("2026-12-21T18:00:00Z");
+  const released = wati.releasedAccountBlock({ code: "131037", at: "2026-12-21T17:50:00Z", detail: "x" }, "name_approved", now);
+  assertEquals(released.code, "131037");
+  assertEquals(released.released, "name_approved");
+  assertEquals(activeAccountBlock({ send_block: released }, now), null);
+  // Si la prueba vuelve a fallar, el recibo sella un bloqueo nuevo sin `released`.
+  assertEquals(wati.nameApprovalReleasesBlock({ send_block: { code: "131037", at: now.toISOString() }, quality: { name_status: "APPROVED" } }), true);
+});

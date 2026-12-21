@@ -271,5 +271,38 @@ export async function syncMetaAccount(db: SupabaseClient, acc: Json, what: { tem
     }
   }
   acc.config = (await patchChannelConfig(db, acc.id, set)) ?? { ...(acc.config ?? {}), ...set };
+  // Meta ya aprobó el nombre visible: el bloqueo 131037 se suelta ahora mismo
+  // en vez de esperar a la prueba de cada 6 h.
+  if (wati.nameApprovalReleasesBlock(acc.config)) await releaseAccountBlock(db, acc, "name_approved");
   return acc;
+}
+
+/**
+ * Suelta el bloqueo de cuenta (config.send_block): vence su plazo para que la
+ * próxima corrida pruebe UN envío ya (wati.releasedAccountBlock) y adelanta a
+ * ahora a los leads retenidos por él. Lo usan la aprobación del nombre visible
+ * que lee syncMetaAccount y el botón «Meta ya lo aprobó: reintentar» de
+ * Canales (channel-connect `release_send_block`).
+ */
+export async function releaseAccountBlock(db: SupabaseClient, acc: Json, reason: string): Promise<void> {
+  const block = acc.config?.send_block;
+  if (!block?.code) return;
+  const send_block = wati.releasedAccountBlock(block, reason, new Date());
+  acc.config = (await patchChannelConfig(db, acc.id, { send_block })) ?? { ...(acc.config ?? {}), send_block };
+  await wakeAccountBlockHolds(db, acc.user_id, String(block.code));
+}
+
+/**
+ * Adelanta a ahora los enrolamientos activos retenidos por un bloqueo de
+ * cuenta (el motor deja el código en error_detail, p. ej. «(131037)»). No
+ * salta el paso: el motor lo vuelve a evaluar.
+ */
+export async function wakeAccountBlockHolds(db: SupabaseClient, userId: unknown, code: string): Promise<void> {
+  if (!userId || !code) return;
+  const { error } = await db.from("campaign_enrollments")
+    .update({ next_run_at: new Date().toISOString() })
+    .eq("user_id", String(userId))
+    .eq("status", "active")
+    .ilike("error_detail", `%(${code})%`);
+  if (error) console.error("[whatsapp] wakeAccountBlockHolds:", error.message);
 }
