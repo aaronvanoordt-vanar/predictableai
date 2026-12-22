@@ -18,7 +18,7 @@ jobs:
 
   edge-functions:
     # The mirror pairs (credit costs, ICP taxonomy, campaign flow, providers,
-    # developer API, WATI/Dripify parsing…) are covered by `deno test`. Until
+    # developer API, Meta/Dripify parsing…) are covered by `deno test`. Until
     # 2026-09-24 these tests only ran when someone remembered to run them
     # locally; a drift between js/ and _shared/ shipped silently.
     runs-on: ubuntu-latest

@@ -28,8 +28,7 @@
  *   · investigar: llama a lead-research con la service role (cobra ella).
  *   · enrolar: inserta campaign_enrollments igual que js/campaigns.js; el
  *     crédito por lead lo cobra campaign-run al primer envío.
- *   · avisar: push con _shared/push-devices.ts, WhatsApp con el tenant de la
- *     plataforma (_shared/radar-notify.ts, AUTOMATION_WATI_TEMPLATE).
+ *   · avisar: push con _shared/push-devices.ts.
  *
  * Rastro para learning-loop: cada lead que crea lleva
  * source.automation = { rule_id, run_id, depth } (y source.kind 'radar' con
@@ -55,7 +54,6 @@ import {
 } from "../_shared/automations.ts";
 import { notifyUserDevices } from "../_shared/push-devices.ts";
 import { SUPPRESSION_CHANNELS, type SuppressionChannel, suppressedMembers } from "../_shared/suppression.ts";
-import { appUrl, sendPlatformTemplate } from "../_shared/radar-notify.ts";
 
 // deno-lint-ignore no-explicit-any
 type Json = any;
@@ -666,29 +664,6 @@ async function actNotify(ctx: Ctx, cfg: Json): Promise<ActionResult> {
     });
     anySent = anySent || r.sent;
     outcomes.push(r.sent ? "push enviado" : `push no enviado (${r.error})`);
-  }
-  if (cfg.whatsapp === true) {
-    const template = (Deno.env.get("AUTOMATION_WATI_TEMPLATE") || "").trim();
-    const { data: profile } = await ctx.svc.from("profiles").select("full_name, radar_whatsapp_phone").eq("id", ctx.userId).maybeSingle();
-    const phone = String(profile?.radar_whatsapp_phone || "").trim();
-    if (!template) outcomes.push("WhatsApp no enviado (la plataforma aún no tiene la plantilla de avisos)");
-    else if (!phone) outcomes.push("WhatsApp no enviado (agrega tu número en Radar → Avisos)");
-    else {
-      const r = await sendPlatformTemplate({
-        phone,
-        template,
-        broadcast: `auto_${String(ctx.run.id).slice(0, 12)}`,
-        localId: `auto-${ctx.run.id}`,
-        params: {
-          name: String(profile?.full_name || "").trim().split(/\s+/)[0] || "",
-          rule: str(ctx.rule.name, 60),
-          detail: str(detail, 160),
-          link: appUrl(path),
-        },
-      });
-      anySent = anySent || r.sent;
-      outcomes.push(r.sent ? "WhatsApp enviado" : `WhatsApp no enviado (${r.error})`);
-    }
   }
   // Un aviso que no sale nunca frena la ejecución: queda en el registro.
   return { kind: "done", level: anySent ? "ok" : "warn", text: outcomes.join(" · ") };

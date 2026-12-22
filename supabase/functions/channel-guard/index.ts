@@ -29,7 +29,7 @@ import * as liAccounts from "../_shared/linkedin-accounts.ts";
 import { effectiveLimit, clampLimit } from "../_shared/mailbox-rotation.ts";
 import * as meta from "../_shared/meta-whatsapp.ts";
 import * as net from "../_shared/warmup-network.ts";
-import * as wati from "../_shared/wati.ts";
+import * as waPolicy from "../_shared/whatsapp-policy.ts";
 import * as whatsapp from "../_shared/whatsapp.ts";
 
 // deno-lint-ignore no-explicit-any
@@ -68,9 +68,9 @@ async function whatsappStatus(db: SupabaseClient, userId: string, accounts: Json
     count(ev("sent", d7)), count(ev("failed", d7).not("provider_message_id", "is", null)),
     net.netStats(db, userId, "whatsapp", now),
   ]);
-  const block = wati.activeAccountBlock(acc.config, now);
+  const block = waPolicy.activeAccountBlock(acc.config, now);
   const v = guard.whatsappVerdict(acc, Math.max(0, sent1 - failed1), now, {
-    blocked: block ? wati.accountBlockMessage(block.code) : null,
+    blocked: block ? waPolicy.accountBlockMessage(block.code) : null,
     qualityHold: acc.provider === "meta" && meta.qualityGuardActive(acc.config),
     sent7d: sent7, failed7d: failed7,
   });

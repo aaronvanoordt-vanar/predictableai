@@ -74,7 +74,7 @@
 
     // ── Campañas omnicanal ────────────────────────────────────────────
     // 1 crédito por lead que entra a una campaña: cubre TODOS sus envíos
-    // (salen por tu WATI, Apollo o Dripify). Responder a mano no cuesta.
+    // (salen por tu WhatsApp, tus buzones o tu LinkedIn). Responder a mano no cuesta.
     campaign_send:          { credits: 1,  label: 'por lead en campaña', variable: true },
     // LinkedIn desde tu cuenta conectada: 1 por invitación o mensaje que
     // envía el motor (por Dripify no se cobra).

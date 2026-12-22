@@ -7,7 +7,7 @@
 - **Hoy la prueba no llega al «momento aha» en la mayoría de los casos.** Con 100 créditos, un usuario que hace el journey completo y activa el monitoreo del Radar se queda con ~20–40 créditos para la campaña: alcanza para **4 a 7 leads** con una cadencia de 3 pasos. Si se salta el Radar llega a ~18 leads. Con una tasa de respuesta del 3 % (supuesto), la probabilidad de ver **al menos una respuesta** va del ~11 % (con Radar) al ~42 % (sin Radar).
 - **La trampa concreta es el Radar:** activar el monitoreo cobra por adelantado los 30 días de cada detector (30–60 créditos cada uno, `billDetector` en `radar-monitor`). La prueba permite 2 detectores: **60–80 créditos se van antes de enviar un solo mensaje.**
 - **Por valor real ya estamos cerca de Oxygen**: sus 1.000 créditos valen ~10 USD a su propio precio (100 créditos por 1 USD); nuestros 100 valen ~6,5 USD a precio de Starter y ~9,75 USD con los dos bonos (miforms + marca). Igualar el **número** «1.000» serían ~65 USD de valor: 6,5 veces lo de Oxygen.
-- **El cuello de botella no es solo de créditos**: el primer envío exige el Apollo propio, WATI (prueba de 7 días, después de pago) o Dripify, y plantillas aprobadas por Meta. La prueba de Predictable no vence, pero la de WATI sí.
+- **El cuello de botella no es solo de créditos**: el primer envío exige el Apollo propio, un canal de WhatsApp o Dripify, y plantillas aprobadas por Meta (2026-12-21: WATI se eliminó; WhatsApp va solo por Meta directo).
 - **Recomendación: opción B** — 300 créditos una vez, sin tarjeta, que **vencen a los 30 días**, solo con un **dominio corporativo** (uno por dominio). Con email personal sigue la prueba de hoy (100). Además, el primer detector del Radar no gasta la bolsa de la prueba. Costo máximo por usuario de prueba: **~14 USD**; típico, **~4–6 USD**.
 
 ## 1. Qué alcanza hoy con 100 créditos
@@ -79,12 +79,10 @@ Precios tomados el 2026-10-17. No pude abrir las páginas de precios directament
 | **lemlist** ([lemlist blog](https://www.lemlist.com/de/blog/how-much-do-leads-cost-in-lemlist), [Valley](https://www.joinvalley.co/blog/lemlist-pricing-explained-2026)) | **14 días**, sin tarjeta, **200 créditos**, hasta 50 emails/día; sin warm-up ni llamadas | Crédito ≈ 0,01 USD → **~2 USD**; un email encontrado = 5 créditos → ~40 emails | Email 69 USD/mes; Multichannel 109 USD/usuario |
 | **Leadsales** (México, CRM de WhatsApp; [blog de Leadsales](https://leadsales.io/blog/los-mejores-crm-para-whatsapp/)) | **14 días**; una fuente propia dice que cuesta 7 USD, otra que es gratis | — | Profesional desde 133 USD/mes (otra fuente: 83,99) |
 | **Ramper** (Brasil, prospección; [B2BStack](https://www.b2bstack.com.br/compare/prospecat-vs-ramper)) | Sin prueba abierta: **demostración con consultor** | — | Precio no público |
-| **WATI** (lo necesita nuestro canal de WhatsApp; [Capterra](https://www.capterra.com/p/204314/WATI/pricing/), [Chatarmin](https://chatarmin.com/en/blog/wati-pricing)) | **7 días**, sin tarjeta | — | Growth 59 USD, **Pro 119 USD** |
 
 Lectura:
 - En Latam el patrón es **prueba corta (7–14 días) o demo**; las pruebas sin vencimiento son de herramientas globales que monetizan datos (Apollo, Oxygen).
 - **Nuestra prueba ya está a la par de Oxygen en valor** (6,5–9,75 USD contra ~10 USD) si rige lo de su home. Lo que nos falta no es tanto el monto como que esos créditos se gasten en lo que produce el «aha».
-- Hallazgo lateral: `docs/PRICING.md` §5 dice «WATI Pro (45–60 USD)». Las fuentes de hoy dan **119 USD** para Pro (59 para Growth, que no sirve porque no tiene webhooks). Conviene corregirlo en la landing y en el modal de pago cuando se toque el pricing, porque cambia el «costo total» que ve el cliente.
 
 ## 3. Propuestas
 
@@ -102,7 +100,7 @@ En las tres: la Bandeja sigue gratis y la prueba sigue sin recargas.
 
 ### Opción B — Prueba que llega a la primera respuesta (recomendada)
 
-- **300 créditos una vez, sin tarjeta, que vencen a los 30 días** (alcanza para la prueba de WATI, la aprobación de plantillas de Meta y una cadencia con esperas).
+- **300 créditos una vez, sin tarjeta, que vencen a los 30 días** (alcanza para la aprobación de plantillas de Meta y una cadencia con esperas).
 - **Solo con dominio corporativo verificado**: email confirmado, dominio que no esté en una lista de proveedores gratuitos ni desechables, **una prueba por dominio** (índice único parcial sobre el dominio, como los de `miforms_bonus` / `branding_bonus`). Con Gmail/Hotmail sigue la prueba de hoy: 100 créditos, sin vencimiento.
 - **El primer detector del Radar no gasta la bolsa** (como en A).
 - **Tope de revelados con la key de la plataforma**: 0 teléfonos y hasta 25 emails durante la prueba. Hoy la UI ya exige el Apollo propio, pero el servidor todavía cae a la key de la plataforma (`apollo-proxy`); el tope cierra ese camino a quien llame la API directamente.
@@ -137,7 +135,7 @@ Lo que alcanza: 300 − 6 = 294 → **~58 leads** con la cadencia de 3 pasos (�
 
 ## 4. Recomendación
 
-**Opción B.** Es la más barata que pone el «aha» al alcance: lleva al usuario de 4–18 leads a ~58 por un costo máximo de ~14 USD por cuenta de prueba, sin tarjeta (lo que importa en Latam) y con dos frenos al abuso que ya sabemos construir (dominio corporativo único e índice único parcial, tope de revelados). El vencimiento de 30 días crea la urgencia que hoy no existe y calza con la prueba de 7 días de WATI y con la aprobación de plantillas de Meta. Arreglar el cobro del primer detector (que comparte con A) vale la pena aunque no se apruebe nada más: hoy el Radar le quita al usuario la campaña sin avisarle.
+**Opción B.** Es la más barata que pone el «aha» al alcance: lleva al usuario de 4–18 leads a ~58 por un costo máximo de ~14 USD por cuenta de prueba, sin tarjeta (lo que importa en Latam) y con dos frenos al abuso que ya sabemos construir (dominio corporativo único e índice único parcial, tope de revelados). El vencimiento de 30 días crea la urgencia que hoy no existe y calza con la aprobación de plantillas de Meta. Arreglar el cobro del primer detector (que comparte con A) vale la pena aunque no se apruebe nada más: hoy el Radar le quita al usuario la campaña sin avisarle.
 
 No recomiendo copiar el «1.000» de Oxygen: con nuestro valor por crédito serían ~65 USD por cuenta, 6,5 veces lo que da Oxygen, y no hace falta para llegar a la primera respuesta.
 

@@ -33,7 +33,8 @@ Ya se mostraba ("N personas encontradas") pero con la resta incorrecta. Ahora el
 ### "OAuth embedded sign up en las campañas"
 Solo se puede donde el proveedor lo permite:
 - **Email (Apollo)**: el OAuth por usuario **ya está construido** (`channel-connect` `apollo_auth_url` / `apollo_connect` + `apollo-callback.html`, popup embebido). Está apagado en producción porque falta que Apollo apruebe la app de partner y cargar `APOLLO_OAUTH_CLIENT_ID/SECRET` en los secrets de Supabase (`docs/OMNICANAL.md`). Con eso, el botón "Conectar" de Email pasa solo al popup de OAuth; sin eso cae al asistente de key pegada.
-- **WhatsApp (WATI)** y **LinkedIn (Dripify)**: **no tienen OAuth ni API de partner** (comprobado contra sus APIs; WATI ni siquiera deja listar webhooks). La única forma de "signup embebido" en WhatsApp sería volver al Embedded Signup de Meta como BSP, y esa integración directa se eliminó a propósito el 2026-09-02; el 2026-09-03 se evaluó cambiar a 360dialog/Kapso y Unipile por esto mismo y se decidió quedarse con WATI y Dripify (`docs/DECISIONS.md`). **Este pedido contradice esa decisión**: si se quiere OAuth real en los tres canales, hay que revertirla (cambiar de proveedor), y es una decisión del dueño, no de este PR. Lo que sí se hizo: el asistente de conexión ya es un modal embebido paso a paso con el camino "Todavía no tengo cuenta".
+- **WhatsApp** (2026-12-21: WATI se eliminó; WhatsApp va solo por Meta directo): hoy se conecta con el Embedded Signup de Meta (popup embebido).
+- **LinkedIn (Dripify)**: **no tiene OAuth ni API de partner** (comprobado contra su API). El 2026-09-03 se evaluó cambiar a Unipile por esto mismo y se decidió quedarse con Dripify (`docs/DECISIONS.md`; el 2026-10-17 Unipile se sumó como opción). **Este pedido contradice esa decisión**: si se quiere OAuth real en los tres canales, hay que revertirla (cambiar de proveedor), y es una decisión del dueño, no de este PR. Lo que sí se hizo: el asistente de conexión ya es un modal embebido paso a paso con el camino "Todavía no tengo cuenta".
 
 ### "Que la bandeja muestre todos los mensajes y pueda responder ahí mismo todos los canales"
 La bandeja ya listaba todo `inbox_messages` (enviado y recibido, tres canales, contactos sin lista) y respondía por WhatsApp (texto o plantilla) y email (Apollo). **LinkedIn no se puede enviar por API** (Dripify es de solo lectura): el botón "Copiar y abrir LinkedIn" es lo máximo posible. Lo que faltaba y se agregó: el estado del lead en el CRM editable en la cabecera de la conversación, el botón **"Reunión conseguida"** (cierra el embudo donde ocurre), la lista a la que pertenece, y el arreglo del `[object Object]` en el estado de cada mensaje enviado.
@@ -71,7 +72,7 @@ Hecho, en los tres caminos (bot, captura local con Claude/Perplexity, captura lo
 | Consumidores | `campaign-run` (omite pasos pausados), `generate-outreach` (ejemplos que respondieron + ángulos), `sales-coach` (playbook de objeciones), `radar-monitor` (lee el peso que el bucle escribió) | Lo aprendido cambia el comportamiento, no solo un reporte |
 | UI | `js/learning.js` (tarjeta "Qué está funcionando" en el dashboard), badges en detectores (`js/radar-live.js`), en pasos de la cadencia (`js/campaign-builder.js`) y aviso "pausado por aprendizaje" con **Reactivar paso** en el detalle de la campaña (`js/campaigns.js`) | El usuario ve el veredicto y puede revertir cualquier acción automática |
 | Procedencia | `js/radar.js`, `js/radar-live.js`, `js/prospecting-data.js`, `js/campaigns.js` | Cada lead nuevo lleva `source` = `search` / `radar` (+ `detector_id`, `signal_id`) / `manual` / `import` / `inbox`. Si la columna aún no existe, se guarda sin ella (nunca rompe el guardado) |
-| Atribución por paso | `wati-webhook`, `dripify-webhook`, `campaign-run` (sync Dripify) | Cada respuesta/entrega/lectura lleva el `node_id` del paso que la provocó (antes iba sin nodo o con el paso siguiente): los contadores por paso de WhatsApp y LinkedIn dejan de estar en cero |
+| Atribución por paso | webhook de WhatsApp (2026-12-21: WATI se eliminó; WhatsApp va solo por Meta directo), `dripify-webhook`, `campaign-run` (sync Dripify) | Cada respuesta/entrega/lectura lleva el `node_id` del paso que la provocó (antes iba sin nodo o con el paso siguiente): los contadores por paso de WhatsApp y LinkedIn dejan de estar en cero |
 
 **Reglas (umbrales en `learning-loop/index.ts`):**
 
@@ -169,6 +170,6 @@ Cada una toca muchas líneas de `index.html` (dos caídas de producción viniero
 
 - `node scripts/check.mjs` → OK.
 - `deno test` en `_shared` → 55 tests (incluye `max_companies`).
-- `deno check` de `learning-loop`, `campaign-run`, `generate-outreach`, `radar-monitor`, `wati-webhook`, `dripify-webhook` sin errores; `sales-coach` conserva 6 errores de tipado **preexistentes** (`GenericStringError` en selects, idénticos en `main`).
+- `deno check` de `learning-loop`, `campaign-run`, `generate-outreach`, `radar-monitor`, `dripify-webhook` sin errores (y el webhook de WhatsApp de entonces; 2026-12-21: WATI se eliminó; WhatsApp va solo por Meta directo); `sales-coach` conserva 6 errores de tipado **preexistentes** (`GenericStringError` en selects, idénticos en `main`).
 - Navegación en Chromium (Playwright): ver el cuerpo del PR.
-- No verificable en local: edge functions desplegadas, cron, Apollo/WATI/Dripify reales.
+- No verificable en local: edge functions desplegadas, cron, Apollo/WhatsApp/Dripify reales.

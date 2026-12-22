@@ -1,17 +1,9 @@
 /**
- * _shared/wati-receipts.ts — qué hace un recibo de WhatsApp (entregado,
- * leído, falló) con la bandeja, la campaña y el lead.
+ * _shared/whatsapp-receipts.ts — qué hace un recibo de WhatsApp (entregado,
+ * leído, falló) con la bandeja, la campaña y el lead. Lo llama
+ * meta-whatsapp-webhook con cada estado que manda Meta.
  *
- * Dos caminos llegan aquí:
- *  • wati-webhook, cuando WATI avisa (sentMessageDELIVERED/READ,
- *    templateMessageFailed…).
- *  • campaign-run → reconcileWatiReceipts, que PREGUNTA a WATI por cada envío
- *    de campaña que sigue sin recibo. WATI no avisa todo: el 2026-10-06 62
- *    plantillas fallaron con #132001 y 10 se entregaron sin que llegara un
- *    solo callback, y la bandeja las mostró "enviadas" (un check) para
- *    siempre. Un envío de campaña nunca vuelve a quedarse sin estado final.
- *
- * Reglas (las mismas por los dos caminos):
+ * Reglas:
  *  • El estado del saliente solo avanza: pending → sent → failed → delivered
  *    → read (un "entregado" prueba que llegó aunque después venga una falla).
  *  • Un recibo es un evento de campaña por tipo y por mensaje (idempotente).
@@ -23,13 +15,13 @@
  *        config.template_faults (el motor no la vuelve a mandar en 24 h) y el
  *        lead vuelve al paso, retenido con el motivo, hasta que el usuario
  *        elija otra plantilla y pulse «Reintentar retenidos».
- *  • Solo un recibo entregado/leído levanta el bloqueo de la cuenta y la
- *    marca de la plantilla.
+ *  • Un recibo entregado/leído levanta el bloqueo de la cuenta y la marca de
+ *    la plantilla; el bloqueo 131037 también se suelta cuando Meta aprueba el
+ *    nombre visible (whatsapp.ts#syncMetaAccount).
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.117.1";
-import * as wati from "./wati.ts";
-import * as watiHistory from "./wati-history.ts";
+import * as waPolicy from "./whatsapp-policy.ts";
 import { patchChannelConfig } from "./channel-config.ts";
 import * as waReach from "./wa-reachability.ts";
 import * as whatsapp from "./whatsapp.ts";
@@ -115,7 +107,7 @@ async function rewindToFailedStep(db: SupabaseClient, origin: Json, reason: stri
 async function holdForAccountBlock(db: SupabaseClient, acc: Json, origin: Json, code: string, detail: string) {
   const send_block = { code, detail: detail.slice(0, 300), at: new Date().toISOString() };
   acc.config = (await patchChannelConfig(db, acc.id, { send_block })) ?? { ...(acc.config ?? {}), send_block };
-  await rewindToFailedStep(db, origin, wati.accountBlockMessage(code), wati.ACCOUNT_BLOCK_RETRY_MS);
+  await rewindToFailedStep(db, origin, waPolicy.accountBlockMessage(code), waPolicy.ACCOUNT_BLOCK_RETRY_MS);
 }
 
 /**
@@ -124,7 +116,7 @@ async function holdForAccountBlock(db: SupabaseClient, acc: Json, origin: Json, 
  */
 async function holdForTemplateFault(db: SupabaseClient, acc: Json, origin: Json, name: string | null, code: string, detail: string) {
   if (name) await setTemplateFault(db, acc, name, { code, detail: detail.slice(0, 300), at: new Date().toISOString() });
-  await rewindToFailedStep(db, origin, wati.templateFaultMessage(name, code), wati.ACCOUNT_BLOCK_RETRY_MS);
+  await rewindToFailedStep(db, origin, waPolicy.templateFaultMessage(name, code), waPolicy.ACCOUNT_BLOCK_RETRY_MS);
 }
 
 export interface CampaignReceipt {
@@ -135,7 +127,7 @@ export interface CampaignReceipt {
   at?: string | null;
   memberId?: string | null;
   templateName?: string | null;
-  source?: string;               // "webhook" | "wati_history"
+  source?: string;               // "webhook"
 }
 
 /**
@@ -198,126 +190,12 @@ export async function recordCampaignReceipt(db: SupabaseClient, acc: Json, r: Ca
   });
   if (r.kind === "failed" && origin.enrollment_id) {
     const detail = String(r.detail ?? "");
-    const block = wati.accountBlockCode(detail);
+    const block = waPolicy.accountBlockCode(detail);
     if (block) await holdForAccountBlock(db, acc, origin, block, detail);
     else {
-      const fault = wati.templateFaultCode(detail);
+      const fault = waPolicy.templateFaultCode(detail);
       if (fault) await holdForTemplateFault(db, acc, origin, templateName, fault, detail);
     }
   }
   return true;
-}
-
-// ── Reconciliación: preguntar a WATI por los envíos sin recibo ──────────────
-
-/** Se pregunta por un envío pasados estos minutos (el webhook suele llegar antes). */
-export const RECEIPT_CHECK_AFTER_MS = 3 * 60 * 1000;
-/** Entre una pregunta y la siguiente por el mismo envío. */
-export const RECEIPT_RECHECK_MS = 15 * 60 * 1000;
-/** Pasado este plazo un envío sin estado final deja de preguntarse. */
-export const RECEIPT_GIVE_UP_MS = 48 * 60 * 60 * 1000;
-/** Conversaciones por corrida (getMessages de WATI: 10 / 10 s). */
-const RECEIPT_PHONES_PER_RUN = 12;
-const RECEIPT_PAGE_SIZE = 50;
-const PACE_MS = 1_100;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
-
-/**
- * Una pasada de reconciliación para una cuenta: los envíos de campaña por
- * WATI que siguen en pending/sent se comparan con el historial de su
- * conversación y toman el estado real (entregado, leído o falló, con el
- * motivo de Meta). Devuelve cuántos envíos cambiaron.
- */
-export async function reconcileWatiReceipts(db: SupabaseClient, acc: Json, deadline: number): Promise<number> {
-  const creds: wati.WatiCreds = { endpoint: acc.config?.endpoint, token: acc.secret };
-  if (!creds.endpoint || !creds.token) return 0;
-  const now = Date.now();
-  const { data } = await db.from("inbox_messages")
-    .select("id, contact_ref, provider_message_id, status, sent_at, body, member_id, payload")
-    .eq("user_id", acc.user_id).eq("provider", "wati").eq("direction", "out")
-    .not("campaign_id", "is", null)
-    .in("status", ["pending", "sent"])
-    .gte("sent_at", new Date(now - RECEIPT_GIVE_UP_MS).toISOString())
-    .lte("sent_at", new Date(now - RECEIPT_CHECK_AFTER_MS).toISOString())
-    .order("sent_at", { ascending: true })
-    .limit(500);
-  const due = ((data ?? []) as Json[]).filter((r) => {
-    const last = Date.parse(String(r.payload?.receipt_checked_at ?? ""));
-    return !Number.isFinite(last) || now - last >= RECEIPT_RECHECK_MS;
-  });
-  const byPhone = new Map<string, Json[]>();
-  for (const r of due) {
-    const phone = wati.phoneKey(r.contact_ref);
-    if (!phone) continue;
-    if (!byPhone.has(phone)) byPhone.set(phone, []);
-    byPhone.get(phone)!.push(r);
-  }
-  let changed = 0;
-  let visited = 0;
-  for (const [phone, rows] of byPhone) {
-    if (visited >= RECEIPT_PHONES_PER_RUN || Date.now() > deadline) break;
-    if (visited) await sleep(PACE_MS);
-    visited++;
-    let list: Json[];
-    try {
-      list = await wati.listConversationMessagesAnyForm(creds, phone, 1, RECEIPT_PAGE_SIZE);
-    } catch (e) {
-      if (e instanceof wati.WatiError && (e.status === 401 || e.status === 403 || e.status === 429)) break;
-      console.warn("[wati-receipts] messages", phone, (e as Error).message);
-      continue;
-    }
-    const parsed = list.map(watiHistory.parseHistoryItem).filter((h): h is watiHistory.HistoryMessage => !!h);
-    const items = parsed.filter((h) => h.direction === "out");
-    // La página trae lo más reciente: si está llena y no llega hasta la hora
-    // del envío, "no está" no prueba nada.
-    const oldest = Math.min(...parsed.map((h) => Date.parse(h.at)));
-    const covers = (row: Json) => list.length < RECEIPT_PAGE_SIZE || oldest <= Date.parse(row.sent_at);
-    const claimed = new Set<string>();
-    for (const row of rows) {
-      const h = watiHistory.matchCampaignSend(row, items, claimed);
-      const checkedAt = new Date().toISOString();
-      if (!h) {
-        // WATI no tiene el mensaje: a las 2 preguntas (≥ 15 min) se da por no
-        // enviado. Antes se quedaba "enviado" con un check para siempre.
-        const misses = Number(row.payload?.receipt_misses ?? 0) + (covers(row) ? 1 : 0);
-        const lost = misses >= 2;
-        await db.from("inbox_messages").update({
-          ...(lost ? { status: "failed", error_detail: "WATI no registró este mensaje: no llegó a WhatsApp." } : {}),
-          payload: { ...(row.payload ?? {}), receipt_checked_at: checkedAt, receipt_misses: misses },
-        }).eq("id", row.id);
-        if (lost) {
-          await recordCampaignReceipt(db, acc, {
-            local: row.provider_message_id, kind: "failed", memberId: row.member_id,
-            detail: "WATI no registró este mensaje: no llegó a WhatsApp.", source: "wati_history",
-          });
-          changed++;
-        }
-        continue;
-      }
-      claimed.add(h.watiId);
-      const kind = h.status as ReceiptKind;
-      const final = kind === "delivered" || kind === "read" || kind === "failed";
-      const patch: Json = {
-        payload: { ...(row.payload ?? {}), receipt_checked_at: checkedAt, wati_id: h.watiId, ...(h.wamid ? { wamid: h.wamid } : {}) },
-      };
-      if (final && inboxStatusRank(kind) > inboxStatusRank(row.status)) {
-        patch.status = kind;
-        if (kind === "failed") patch.error_detail = h.failedDetail || "WhatsApp no entregó el mensaje.";
-      }
-      await db.from("inbox_messages").update(patch).eq("id", row.id);
-      if (!final) continue;
-      if (kind === "delivered" || kind === "read") await clearAccountBlock(db, acc);
-      // Un "leído" sin "entregado" registrado: también quedó entregado.
-      if (kind === "read") {
-        await recordCampaignReceipt(db, acc, { local: row.provider_message_id, kind: "delivered", wamid: h.wamid, at: h.at, memberId: row.member_id, source: "wati_history" });
-      }
-      await recordCampaignReceipt(db, acc, {
-        local: row.provider_message_id, kind, wamid: h.wamid, at: h.at, memberId: row.member_id,
-        detail: kind === "failed" ? (h.failedDetail || "WhatsApp no entregó el mensaje.") : null,
-        source: "wati_history",
-      });
-      changed++;
-    }
-  }
-  return changed;
 }

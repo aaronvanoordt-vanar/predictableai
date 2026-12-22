@@ -10,7 +10,7 @@
  *   • intel_hub_intake  — contexto de empresa + ICP declarado (países,
  *     industrias, cargos, seniorities, tamaños).
  *   • client_brief      — propuesta de valor, dolores, prueba social.
- *   • channel_accounts  — WATI (plantillas de saludo y su estado en Meta) y
+ *   • channel_accounts  — WhatsApp de Meta (plantillas y su estado) y
  *     Dripify (campañas disponibles). El email por Apollo se asume disponible;
  *     el builder avisa si falta la cuenta remitente.
  *   • prospect_list_members (si viene list_id) — cuántos leads tienen
@@ -35,7 +35,7 @@
  *     settings.linkedin_via = "unipile", conexión y mensaje — o si Dripify
  *     está conectado y tiene campañas (se elige una campaña real por id).
  *   - Condiciones solo en el nivel raíz (sin anidar); `linkedin_connected`
- *     necesita un paso de LinkedIn antes; `whatsapp_read` necesita WATI;
+ *     necesita un paso de LinkedIn antes; `whatsapp_read` necesita WhatsApp conectado;
  *     `email_opened` necesita email.
  *   - Entre 4 y 8 envíos por lead, 10 a 21 días de duración.
  *
@@ -55,7 +55,7 @@ import { callLLM, engineForUser, type Engine, withLlmContext } from "../_shared/
 import { loadIntelligence } from "../_shared/intelligence.ts";
 import { parseLlmJson } from "../_shared/llm-json.ts";
 import * as flowLib from "../_shared/campaign-flow.ts";
-import * as wati from "../_shared/wati.ts";
+import * as waPolicy from "../_shared/whatsapp-policy.ts";
 import * as whatsapp from "../_shared/whatsapp.ts";
 import { CREDIT_COSTS } from "../_shared/credit-costs.ts";
 import { spendCredits } from "../_shared/credits.ts";
@@ -106,7 +106,7 @@ function briefSummary(row: Json): string {
 }
 
 interface Channels {
-  wati: boolean;
+  whatsapp: boolean;
   templates: { name: string; status: string; approved: boolean; body: string }[];
   dripify: boolean;
   dripifyCampaigns: { id: string | number; name: string; active: boolean }[];
@@ -115,22 +115,22 @@ interface Channels {
 
 async function loadChannels(supa: Json, userId: string): Promise<Channels> {
   const { data } = await supa.from("channel_accounts").select("provider, status, config").eq("user_id", userId);
-  const out: Channels = { wati: false, templates: [], dripify: false, dripifyCampaigns: [], linkedinNative: false };
-  // WhatsApp: la cuenta con la que se envía (Meta directo si está conectada,
-  // si no WATI): las plantillas que la IA propone salen de SU catálogo.
+  const out: Channels = { whatsapp: false, templates: [], dripify: false, dripifyCampaigns: [], linkedinNative: false };
+  // WhatsApp: la cuenta de Meta con la que se envía: las plantillas que la
+  // IA propone salen de SU catálogo.
   const waActive = whatsapp.pickWhatsAppAccount(data as Json[]);
   for (const acc of (data ?? []) as Json[]) {
     if (acc.status !== "connected") continue;
     if (acc === waActive) {
-      out.wati = true;
+      out.whatsapp = true;
       // Todo el catálogo del tenant que todavía puede enviarse: aprobadas
       // primero y después las que Meta sigue revisando. Las muertas
       // (borradas, rechazadas, pausadas…) no se ofrecen.
       for (const t of (acc.config?.templates?.all ?? []) as Json[]) {
         const name = String(t?.name ?? "").trim();
         const status = String(t?.status ?? "PENDING");
-        if (!name || wati.isTemplateDead(status)) continue;
-        out.templates.push({ name, status, approved: wati.isTemplateApproved(status), body: String(t.body ?? "").slice(0, 300) });
+        if (!name || waPolicy.isTemplateDead(status)) continue;
+        out.templates.push({ name, status, approved: waPolicy.isTemplateApproved(status), body: String(t.body ?? "").slice(0, 300) });
       }
       out.templates.sort((a, b) => Number(b.approved) - Number(a.approved));
       out.templates = out.templates.slice(0, 30);
@@ -182,10 +182,10 @@ Las ramas se vuelven a unir: después de la condición la cadencia sigue con los
 
 == REGLAS DURAS ==
 1. La espera de cada nodo cuenta desde el nodo anterior (after_prev). "with_prev" = sale a la misma hora que el envío anterior (útil para reforzar un WhatsApp con un email el mismo día); solo puede usarse si el nodo justo anterior en la misma lista es una acción.
-2. WhatsApp: cada toque por WhatsApp es "kind":"template" con "settings.template_name" = el nombre EXACTO de una plantilla de la lista de plantillas de WhatsApp (prefiere las APROBADAS). Elige para cada paso la plantilla cuyo texto encaje con ese momento de la cadencia (un saludo para abrir, un recordatorio para seguir, etc.) y no repitas la misma plantilla en dos pasos si hay otras que encajen. Puede haber tantos WhatsApp como tenga sentido. Nunca propongas WhatsApp con "kind":"ai": el texto libre solo funciona con una conversación abierta de 24 h. Si WATI no está conectado o no hay plantillas en la lista, NO uses WhatsApp y dilo en rationale.
+2. WhatsApp: cada toque por WhatsApp es "kind":"template" con "settings.template_name" = el nombre EXACTO de una plantilla de la lista de plantillas de WhatsApp (prefiere las APROBADAS). Elige para cada paso la plantilla cuyo texto encaje con ese momento de la cadencia (un saludo para abrir, un recordatorio para seguir, etc.) y no repitas la misma plantilla en dos pasos si hay otras que encajen. Puede haber tantos WhatsApp como tenga sentido. Nunca propongas WhatsApp con "kind":"ai": el texto libre solo funciona con una conversación abierta de 24 h. Si WhatsApp no está conectado o no hay plantillas en la lista, NO uses WhatsApp y dilo en rationale.
 3. Email: "kind":"ai" con ángulo. El primer email de la cadencia es "apertura"; los siguientes rotan valor → prueba_social → objecion → ultima_carta. No repitas un ángulo en el mismo canal.
 4. LinkedIn. Si la CUENTA PROPIA de LinkedIn está conectada: "linkedin_connect" (la nota de la invitación, máx. 300 caracteres) y, opcionalmente, "linkedin_message" SOLO dentro de la rama Sí de una condición "linkedin_connected"; ambos con "settings": {"linkedin_via":"unipile"} y "content" {"kind":"ai","angle":...}; máximo un linkedin_connect y dos linkedin_message. Si no, y Dripify está conectado con campañas: solo "linkedin_connect" con un "dripify_campaign_id" que exista en la lista (prefiere una activa), máximo uno, "content" {"kind":"ai","angle":"apertura"}. Sin ninguno de los dos, NO uses LinkedIn.
-5. Condiciones: "linkedin_connected" solo después de un paso de LinkedIn (dale 2-4 días). "whatsapp_read" solo si hay WATI y un WhatsApp antes. "email_opened" solo si hay un email antes. "has_phone" / "has_email" / "has_linkedin" sirven para elegir canal según los datos del lead cuando la lista tiene muchos huecos. Máximo 2 condiciones; ninguna rama con más de 3 acciones; una rama puede quedar vacía si tiene sentido.
+5. Condiciones: "linkedin_connected" solo después de un paso de LinkedIn (dale 2-4 días). "whatsapp_read" solo si hay WhatsApp conectado y un WhatsApp antes. "email_opened" solo si hay un email antes. "has_phone" / "has_email" / "has_linkedin" sirven para elegir canal según los datos del lead cuando la lista tiene muchos huecos. Máximo 2 condiciones; ninguna rama con más de 3 acciones; una rama puede quedar vacía si tiene sentido.
 6. Tamaño: entre 4 y 8 envíos por lead sumando ramas; duración total 10 a 21 días; la primera acción en el día 0.
 7. Elige canales según los datos de la lista: si casi nadie tiene teléfono, no lideres con WhatsApp; si casi nadie tiene LinkedIn, no uses LinkedIn.
 8. En "instructions" da UNA indicación concreta y útil por toque cuando aporte (qué dolor tocar, qué prueba social usar, qué no decir); vacío si no hay nada específico. Sin em dashes.
@@ -202,8 +202,8 @@ function userPrompt(intake: Json, brief: Json, ch: Channels, stats: Json, hint: 
   lines.push(briefSummary(brief));
   lines.push("");
   lines.push("== CANALES CONECTADOS ==");
-  lines.push(`WhatsApp (WATI): ${ch.wati ? "conectado" : "NO conectado"}`);
-  if (ch.wati) {
+  lines.push(`WhatsApp: ${ch.whatsapp ? "conectado" : "NO conectado"}`);
+  if (ch.whatsapp) {
     for (const t of ch.templates) lines.push(`  plantilla ${JSON.stringify(t.name)}: ${t.approved ? "APROBADA" : `en revisión (${t.status})`} · "${t.body}"`);
     if (!ch.templates.length) lines.push("  (sin plantillas que se puedan enviar: NO uses WhatsApp)");
   }
@@ -255,7 +255,7 @@ function businessErrors(flow: flowLib.Flow, ch: Channels): string[] {
     for (const n of list) {
       if (n.type === "condition") {
         if (n.check === "linkedin_connected" && !liBefore) errs.push("linkedin_connected necesita un paso de LinkedIn antes.");
-        if (n.check === "whatsapp_read" && (!waBefore || !ch.wati)) errs.push("whatsapp_read necesita WATI conectado y un WhatsApp antes.");
+        if (n.check === "whatsapp_read" && (!waBefore || !ch.whatsapp)) errs.push("whatsapp_read necesita WhatsApp conectado y un WhatsApp antes.");
         if (n.check === "email_opened" && !emBefore) errs.push("email_opened necesita un email antes.");
         walk(n.yes, inConnectedYes || n.check === "linkedin_connected");
         walk(n.no, inConnectedYes);

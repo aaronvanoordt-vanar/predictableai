@@ -2,9 +2,8 @@
  * _shared/wa-reachability.ts — lo aprendido de los envíos de WhatsApp por
  * número (tabla `whatsapp_reachability`, migración 20261018162000).
  *
- * Lo escriben campaign-run (rechazo al enviar), wati-receipts (recibo de
- * entrega o de falla, por webhook o por reconciliación) y wati-webhook (el
- * número escribió). Lo lee campaign-run antes de cada WhatsApp con
+ * Lo escriben campaign-run (rechazo al enviar), whatsapp-receipts (recibo de
+ * entrega o de falla) y whatsapp-inbound (el número escribió). Lo lee campaign-run antes de cada WhatsApp con
  * `reachForMember`, que junta lo aprendido con el tipo de línea de
  * `phone-lines.ts` (sobre el normalizador del waterfall, `phone-latam.ts`).
  * Falla suave: sin la tabla, solo cuenta el tipo de línea y los envíos

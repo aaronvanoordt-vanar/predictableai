@@ -10,9 +10,8 @@
  *    WhatsApp Business por coexistencia, plantillas, calidad, cuenta);
  *  • el catálogo y el envío de plantillas con variables NAMED y POSITIONAL;
  *  • la alarma de calidad ANTES del bloqueo y la protección del motor;
- *  • qué cuenta envía cuando hay Meta y WATI conectadas, y que la política
- *    probada con WATI (fallas de plantilla, bloqueos de cuenta) reconoce los
- *    errores tal como los escribe la Cloud API.
+ *  • qué cuenta envía y que la política (fallas de plantilla, bloqueos de
+ *    cuenta) reconoce los errores tal como los escribe la Cloud API.
  */
 
 import { assert, assertEquals, assertFalse } from "jsr:@std/assert@1";
@@ -91,7 +90,7 @@ Deno.test("parseWebhook: botón de plantilla, archivo, nota de voz y reacción",
   assertEquals(msgs[5].text, "Sí, hablemos");
 });
 
-Deno.test("parseWebhook: recibos con el código de Meta que usa la política de WATI", () => {
+Deno.test("parseWebhook: recibos con el código de Meta que usa la política de envío", () => {
   const ev = meta.parseWebhook(envelope("messages", {
     metadata: md,
     statuses: [
@@ -179,7 +178,7 @@ Deno.test("parseWebhook + nameStatusFromDecision: nombre visible", () => {
   assertEquals(q.name_status, "DECLINED");
 });
 
-Deno.test("toTemplateRow: misma forma que el catálogo de WATI + formato de variables", () => {
+Deno.test("toTemplateRow: forma del catálogo + formato de variables", () => {
   const named = meta.toTemplateRow({
     id: "1", name: "saludo", status: "APPROVED", category: "MARKETING", language: "es", parameter_format: "NAMED",
     components: [
@@ -304,12 +303,12 @@ Deno.test("tierLabel: los topes nuevos del portafolio", () => {
   assertEquals(meta.tierLabel(""), "Sin dato de Meta");
 });
 
-Deno.test("pickWhatsAppAccount: Meta manda sobre WATI; solo cuentas conectadas", () => {
-  const w = { provider: "wati", status: "connected", id: "w" };
+Deno.test("pickWhatsAppAccount: solo la cuenta de Meta conectada", () => {
   const m = { provider: "meta", status: "connected", id: "m" };
-  assertEquals(whatsapp.pickWhatsAppAccount([w, m])?.id, "m");
-  assertEquals(whatsapp.pickWhatsAppAccount([w, { ...m, status: "error" }])?.id, "w");
-  assertEquals(whatsapp.pickWhatsAppAccount([{ ...w, status: "disconnected" }]), null);
+  assertEquals(whatsapp.pickWhatsAppAccount([m])?.id, "m");
+  assertEquals(whatsapp.pickWhatsAppAccount([{ ...m, status: "error" }]), null);
+  assertEquals(whatsapp.pickWhatsAppAccount([{ ...m, status: "disconnected" }]), null);
+  assertEquals(whatsapp.pickWhatsAppAccount([{ provider: "legacy", status: "connected" }]), null);
   assertEquals(whatsapp.pickWhatsAppAccount([{ provider: "dripify", status: "connected" }, null]), null);
   assertEquals(whatsapp.pickWhatsAppAccount(undefined), null);
 });
@@ -324,7 +323,7 @@ Deno.test("metaSecret: el token nunca se rompe por un secreto viejo o vacío", (
 Deno.test("reactableWamid: solo mensajes reales de Meta con WAMID", () => {
   assertEquals(whatsapp.reactableWamid({ channel: "whatsapp", provider: "meta", provider_message_id: "wamid.IN", payload: {} }), "wamid.IN");
   assertEquals(whatsapp.reactableWamid({ channel: "whatsapp", provider: "meta", provider_message_id: "local-1", payload: { wamid: "wamid.OUT" } }), "wamid.OUT");
-  assertEquals(whatsapp.reactableWamid({ channel: "whatsapp", provider: "wati", provider_message_id: "wamid.W", payload: {} }), null, "WATI no envía reacciones");
+  assertEquals(whatsapp.reactableWamid({ channel: "whatsapp", provider: "legacy", provider_message_id: "wamid.W", payload: {} }), null, "solo mensajes de Meta");
   assertEquals(whatsapp.reactableWamid({ channel: "whatsapp", provider: "meta", provider_message_id: "wamid.R", payload: { type: "reaction" } }), null, "no se reacciona a una reacción");
   assertEquals(whatsapp.reactableWamid({ channel: "email", provider: "meta", provider_message_id: "wamid.X" }), null);
   assertEquals(whatsapp.reactableWamid({ channel: "whatsapp", provider: "meta", provider_message_id: "abc", payload: {} }), null);

@@ -2,7 +2,7 @@
  * _shared/whatsapp-inbound.ts — qué hace un WhatsApp ENTRANTE del lead, sea
  * cual sea el proveedor (2026-10-17).
  *
- * Lo llaman wati-webhook y meta-whatsapp-webhook. Cada uno traduce su evento
+ * Lo llama meta-whatsapp-webhook, que traduce su evento
  * a un `InboundMessage` (texto, botón, archivo, reacción, ids) y aquí se
  * aplica la MISMA regla para los dos:
  *  1. El lead se busca por los dígitos del teléfono (findMemberByPhone). Sin
@@ -24,14 +24,10 @@
  *     canales con el mensaje como prueba, aunque el número no sea un lead
  *     (_shared/suppression.ts, #352).
  *  Quitar una reacción no es responder: queda en la bandeja y nada más.
- *
- * Lo propio de cada proveedor entra por `hooks`: WATI comparte tenants entre
- * cuentas (ownerElsewhere) y a veces tiene que buscar el WAMID de la reacción
- * en su historial (linkReactionTarget).
  */
 
 import type { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.117.1";
-import { findMemberByPhone } from "./wati-history.ts";
+import * as waPolicy from "./whatsapp-policy.ts";
 import { markReach } from "./wa-reachability.ts";
 import * as suppression from "./suppression.ts";
 import { handleBookingReply } from "./booking-inbound.ts";
@@ -41,10 +37,10 @@ import { interceptWhatsAppInbound } from "./warmup-network.ts";
 type Json = any;
 
 export interface InboundMessage {
-  provider: "wati" | "meta";
-  /** Dígitos del teléfono del lead (waId de WATI, `from` de Meta). */
+  provider: "meta";
+  /** Dígitos del teléfono del lead (`from` de Meta). */
   from: string;
-  /** provider_message_id de la fila (WAMID; `wati:<id>` si WATI no dio WAMID). null = sin id. */
+  /** provider_message_id de la fila (WAMID). null = sin id. */
   messageId: string | null;
   conversationId?: string | null;
   at: string;
@@ -63,8 +59,6 @@ export interface InboundMessage {
 }
 
 export interface InboundHooks {
-  /** Sin lead en esta cuenta: ¿el número es de OTRA cuenta del mismo tenant? Entonces no se guarda aquí. */
-  ownedElsewhere?: () => Promise<boolean>;
   /** Después de guardar una fila nueva (antes de los efectos sobre el lead). */
   afterInsert?: () => Promise<void>;
 }
@@ -141,6 +135,43 @@ export function enrollmentPatch(en: Json, at: string, optOut: boolean): { patch:
   return { patch, event: null };
 }
 
+/** Lead del usuario cuyo teléfono coincide en dígitos (phoneKey: 521/549 = 52/54). */
+export async function findMemberByPhone(db: SupabaseClient, userId: string, phone: string): Promise<Json | null> {
+  const d = waPolicy.digits(phone);
+  if (d.length < 7) return null;
+  const { data } = await db
+    .from("prospect_list_members")
+    .select("id, name, first_name, company, phone, contact_status")
+    .eq("user_id", userId)
+    .ilike("phone", `%${d.slice(-8)}%`)
+    .limit(20);
+  const k = waPolicy.phoneKey(d);
+  const byPhone = ((data ?? []) as Json[]).find((m) => {
+    const p = waPolicy.phoneKey(m.phone);
+    return p.length >= 7 && (p === k || p.endsWith(k) || k.endsWith(p));
+  });
+  if (byPhone) return byPhone;
+  // La fila de la lista puede no tener aún el teléfono (la campaña lo trae de
+  // otra fuente), pero el envío saliente a ese número ya lleva member_id: ese
+  // es el lead. Sin esto la respuesta entraba sin lead y la bandeja la
+  // mostraba con el nombre del perfil de WhatsApp.
+  const { data: sent } = await db
+    .from("inbox_messages")
+    .select("member_id")
+    .eq("user_id", userId).eq("channel", "whatsapp").eq("direction", "out")
+    .in("contact_ref", waPolicy.phoneVariants(d))
+    .not("member_id", "is", null)
+    .order("sent_at", { ascending: false })
+    .limit(1);
+  const memberId = (sent as Json[] | null)?.[0]?.member_id;
+  if (!memberId) return null;
+  const { data: member } = await db
+    .from("prospect_list_members")
+    .select("id, name, first_name, company, phone, contact_status")
+    .eq("id", memberId).eq("user_id", userId).maybeSingle();
+  return member ?? null;
+}
+
 export async function recordInbound(db: SupabaseClient, acc: Json, m: InboundMessage, hooks: InboundHooks = {}): Promise<InboundResult> {
   const none: InboundResult = { stored: false, duplicate: false, memberId: null, optOut: false, stopped: 0 };
   if (!m.from) return none;
@@ -149,7 +180,6 @@ export async function recordInbound(db: SupabaseClient, acc: Json, m: InboundMes
   // entran a la Bandeja ni detienen cadencias.
   if (await interceptWhatsAppInbound(db, acc, m.from)) return none;
   const member = await findMemberByPhone(db, acc.user_id, m.from);
-  if (!member && hooks.ownedElsewhere && await hooks.ownedElsewhere()) return none;
 
   // Enrolamientos del lead (antes de guardar: la fila lleva campaign_id /
   // enrollment_id del enrolamiento vivo, o del más reciente).

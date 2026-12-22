@@ -4,7 +4,7 @@
  * Por qué existe (2026-10-17, waterfall enrichment): cada proveedor entrega
  * el número a su manera — Apollo "+52 1 55 …" o sin el 9 de Argentina,
  * FullEnrich "+54 11 15 …", un CSV "(011) 15-4321-1234" — y el motor de
- * campañas, la Bandeja y WATI necesitan UNA forma para reconocer al mismo
+ * campañas, la Bandeja y WhatsApp necesitan UNA forma para reconocer al mismo
  * contacto y para saber si vale la pena mandarle un WhatsApp.
  *
  * Reglas por país (planes de numeración vigentes):

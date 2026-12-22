@@ -5,7 +5,7 @@
  *
  * No existe una validación oficial previa al envío: la Cloud API de Meta ya
  * no responde si un número tiene WhatsApp (el nodo `contacts` dejó de dar el
- * estado y siempre dice `valid`) y WATI no publica ningún endpoint para eso.
+ * estado y siempre dice `valid`).
  * Los servicios que "validan" números con cuentas de WhatsApp automatizadas
  * van contra los términos de Meta y ponen en riesgo el número del cliente:
  * no se usan. Lo legítimo son dos cosas, y viven aquí:
@@ -42,7 +42,7 @@ const COUNTRY_LABELS: Record<string, string> = {
   US: "EE. UU./Canadá", DO: "República Dominicana", PR: "Puerto Rico",
 };
 
-/** Solo dígitos, sin el 00 internacional (igual que wati.digits). */
+/** Solo dígitos, sin el 00 internacional (igual que whatsapp-policy.digits). */
 export function phoneDigits(phone: unknown): string {
   let d = String(phone ?? "").replace(/\D/g, "");
   if (d.startsWith("00")) d = d.slice(2);
@@ -51,7 +51,7 @@ export function phoneDigits(phone: unknown): string {
 
 /**
  * Clave del número para recordar lo aprendido: 52 1 / 54 9 son el mismo
- * celular que 52 / 54 (igual que wati.phoneKey, que es la clave de la Bandeja).
+ * celular que 52 / 54 (igual que whatsapp-policy.phoneKey, que es la clave de la Bandeja).
  */
 export function reachKey(phone: unknown): string {
   const d = phoneDigits(phone);
@@ -104,9 +104,8 @@ export function apolloPhoneType(snapshot: unknown, phone: unknown): string | nul
  * Meta #131026 «Message undeliverable»: el número no está en WhatsApp, bloqueó
  * al negocio o no aceptó los términos. Meta no dice cuál (por privacidad);
  * en los tres casos otra plantilla tampoco llega. Más el título de ese
- * error («Message undeliverable», que el historial de WATI trae a veces sin
- * el código) y el texto con que WATI rechaza al enviar un número que no es
- * de WhatsApp.
+ * error («Message undeliverable», que a veces llega sin el código) y los
+ * textos con que se rechaza un número que no es de WhatsApp.
  */
 export const NO_WHATSAPP_CODES = ["131026"] as const;
 const NO_WHATSAPP_TEXT = /message undeliverable|not (a )?(valid )?whatsapp (user|number|account)|invalid whatsapp (number|contact)|not registered (on|with|in) whatsapp|no (tiene|est[aá] en) whatsapp/i;

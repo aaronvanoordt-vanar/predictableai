@@ -23,7 +23,7 @@ Contexto de tu empresa  →  Intelligence Hub  →  Radar  →  Listas  →  Cam
 |---|---|---|
 | Plan de señales | `supabase/functions/radar-plan/` | `generate` (IA diseña 5-10 detectores desde contexto + Hub + prompt), `activate`, `pause`, `run_now`, `add_detector` (lenguaje natural → config), `recipes` / `add_recipe` (biblioteca), `sync_context`, `refresh_from_hub` |
 | Biblioteca de detectores | `_shared/radar-recipes.ts` | 273 recetas listas por tipo de vendedor: 75 generales + 198 de conectividad y telecom en `_shared/radar-recipes-telco.ts` (ver abajo). Se agregan con un clic, sin IA, y el planificador las recibe como repertorio |
-| Motor | `supabase/functions/radar-monitor/` | pg_cron cada 2 min (service role) o "Buscar ahora" (JWT del usuario). Unidades acotadas: lotes de decision makers, ticks de detectores, avisos WhatsApp, plan ← Hub |
+| Motor | `supabase/functions/radar-monitor/` | pg_cron cada 2 min (service role) o "Buscar ahora" (JWT del usuario). Unidades acotadas: lotes de decision makers, ticks de detectores, plan ← Hub |
 | Catálogo y validación | `_shared/radar-plan.ts` | `KIND_META`, `normalizeDetector/normalizePlan`, `signalFingerprint`, `PLAN_JSON_SPEC`. **Espejo de `DETECTOR_KINDS` en `js/radar-live.js`** |
 | Detectores | `_shared/radar-detectors.ts` | Un `tick()` por metodología (ver tabla) |
 | Puntaje | `_shared/radar-score.ts` | fit ICP (país/industria/tamaño) 35 % · fuerza 35 % · recencia 15 % · alcanzabilidad 15 %, × peso del detector. `adjustWeight` aprende del 👍/👎 |
@@ -32,8 +32,7 @@ Contexto de tu empresa  →  Intelligence Hub  →  Radar  →  Listas  →  Cam
 | Apollo | `_shared/radar-apollo.ts` | people search (0 créditos) agrupada por empresa; org search (1 crédito/página) para financiamiento; `findDecisionMakers` |
 | Prompts | `_shared/radar-planner.ts`, `_shared/radar-research.ts` | Plan, detector desde texto, detectores desde el Hub; investigador de noticias (compartido con `generate-radar`) |
 | Contexto | `_shared/radar-context.ts` | Bloque de texto del vendedor + targets + filtros base de Apollo + digest del Hub |
-| Avisos | `_shared/radar-notify.ts` | WhatsApp por el tenant de WATI de la plataforma (plantilla aprobada) |
-| UI | `js/radar-live.js` | Pestañas Señales / Plan de señales / Investigación puntual (`js/radar.js`) / Avisos |
+| UI | `js/radar-live.js` | Pestañas Señales / Plan de señales / Champions / Investigación puntual (`js/radar.js`). Los avisos por WhatsApp (`_shared/radar-notify.ts`, pestaña «Avisos») se eliminaron el 2026-12-21 |
 | Tablas | `supabase/migrations/20260918000001_radar_signal_engine.sql` | `radar_plans`, `radar_detectors`, `radar_signals` + columnas en `profiles` e `intel_hub_intake` |
 
 ## Detectores (metodologías)
@@ -110,7 +109,6 @@ Secrets en Supabase (Project → Edge Functions → Secrets):
 | `PERPLEXITY_API_KEY` / `ANTHROPIC_API_KEY` / `OPENAI_API_KEY` | news, tenders, generación del plan (motor "radar") | ya existen |
 | `GOOGLE_PLACES_API_KEY` | detector `presence`. Google Cloud → habilitar **Places API (New)** → crear API key restringida a esa API. Se factura por request (SKU Enterprise porque pedimos `websiteUri`, `rating`, `userRatingCount`, teléfono). Máx. 60 fichas por consulta | **nuevo, opcional**: sin ella el detector queda `unavailable` y lo dice |
 | `CNPJA_API_KEY` / `INEGI_DENUE_TOKEN` / `DATOS_GOV_CO_APP_TOKEN` | detector `public_registry` y Buscar → Empresas (Brasil / México / Colombia; el de Colombia es opcional). Detalle en `docs/REGISTROS.md` | **nuevo**: sin la key de un país, ese país queda `unavailable` con el motivo |
-| `RADAR_WATI_API_URL`, `RADAR_WATI_TOKEN`, `RADAR_WATI_TEMPLATE` (+ `RADAR_WATI_CHANNEL`, `APP_URL` opcionales) | avisos por WhatsApp. Es un tenant de WATI de la **plataforma** (no el del cliente). Hay que crear en WATI una plantilla y que Meta la apruebe, con variables `{{name}}`, `{{count}}`, `{{top}}`, `{{link}}`; texto sugerido en `_shared/radar-notify.ts` | **nuevo**: sin ellos no se envía nada (el log lo dice) |
 | OAuth de Apollo (`APOLLO_OAUTH_CLIENT_ID/SECRET`, ya existente) | detector `website_visitors` exige la cuenta propia del cliente con la función Website Visitors y su tracker instalado | ya existe; el detector se marca `unavailable` si el cliente usa la key compartida |
 
 Pasos manuales:
@@ -127,7 +125,7 @@ Pasos manuales:
        timeout_milliseconds := 150000);
    $cron$);
    ```
-4. Secrets nuevos de arriba (Places y WATI de plataforma).
+4. Secrets nuevos de arriba (Places).
 
 ## Lo que NO se integró y por qué
 

@@ -1,6 +1,8 @@
 # Campañas omnicanal (WhatsApp · email · LinkedIn)
 
-Estado: **PR 1 entregado** (modelo + motor + WATI + email + retiro de Meta). **PR 2 entregado** (LinkedIn vía Dripify). **Campañas v2 · Entrega 1** (la cadencia como grafo, motor intérprete, IA por paso, estado de email desde Apollo) y **Entrega 2** (builder gráfico, cadencia recomendada por IA, detalle con contadores y bandeja de revisión): ver las secciones "Campañas v2" abajo y `docs/CAMPAIGN_BUILDER_PLAN.md`. **Bandeja omnicanal + campañas de LinkedIn diseñadas en Predictable (2026-09-14)**: ver la última sección. **Atribución por paso y bucle de aprendizaje (2026-09-19)**: los webhooks de WATI y Dripify y la sincronización de Dripify guardan el `node_id` del paso que provocó cada entrega/lectura/respuesta (antes iban sin nodo o con `next_node_id`, y los contadores por paso de WhatsApp y LinkedIn quedaban en cero); `learning-loop` calcula tasas por paso/canal/ángulo, pausa el paso sin respuestas (`settings.learning.paused`, que el motor omite) y entrega a `generate-outreach` los mensajes que sí respondieron. La bandeja permite marcar "Reunión conseguida" y cambiar el estado CRM del lead. Ver `docs/REVENUE_OS_REVIEW.md`. Pendiente: métricas por SDR.
+> **WhatsApp (2026-12-21): solo Meta directo.** WhatsApp sale únicamente por la cuenta de Meta del propio usuario (Cloud API con Embedded Signup, `channel_accounts.provider = 'meta'`, webhook `meta-whatsapp-webhook`). La política de envío vive en `_shared/whatsapp-policy.ts` y los recibos en `_shared/whatsapp-receipts.ts`. Las secciones de abajo ya describen solo ese camino; el diseño completo está en `docs/WHATSAPP_META.md`.
+
+Estado: **PR 1 entregado** (modelo + motor + WhatsApp + email). **PR 2 entregado** (LinkedIn vía Dripify). **Campañas v2 · Entrega 1** (la cadencia como grafo, motor intérprete, IA por paso, estado de email desde Apollo) y **Entrega 2** (builder gráfico, cadencia recomendada por IA, detalle con contadores y bandeja de revisión): ver las secciones "Campañas v2" abajo y `docs/CAMPAIGN_BUILDER_PLAN.md`. **Bandeja omnicanal + campañas de LinkedIn diseñadas en Predictable (2026-09-14)**: ver la última sección. **Atribución por paso y bucle de aprendizaje (2026-09-19)**: los webhooks de WhatsApp y Dripify y la sincronización de Dripify guardan el `node_id` del paso que provocó cada entrega/lectura/respuesta (antes iban sin nodo o con `next_node_id`, y los contadores por paso de WhatsApp y LinkedIn quedaban en cero); `learning-loop` calcula tasas por paso/canal/ángulo, pausa el paso sin respuestas (`settings.learning.paused`, que el motor omite) y entrega a `generate-outreach` los mensajes que sí respondieron. La bandeja permite marcar "Reunión conseguida" y cambiar el estado CRM del lead. Ver `docs/REVENUE_OS_REVIEW.md`. Pendiente: métricas por SDR.
 
 ## Decisiones tomadas (2026-09-01, con el dueño del producto)
 
@@ -10,33 +12,19 @@ Estado: **PR 1 entregado** (modelo + motor + WATI + email + retiro de Meta). **P
 | Condiciones entre pasos | `always`, `if_no_reply`, `if_connected` (conexión de LinkedIn aceptada). Espera medida desde el inicio del enrolamiento: dos pasos con la misma espera en canales distintos corren **en paralelo** (el email refuerza al WhatsApp). |
 | Qué detiene la campaña | Una respuesta por cualquier canal, la baja del lead o el cambio manual. Las respuestas las atiende una persona. |
 | Horario y topes | Ventana horaria y días en la zona horaria del lead + tope diario por canal. |
-| WhatsApp | **WATI reemplaza por completo** la Cloud API de Meta. Las tablas `whatsapp_*`, el bucket y las tres edge functions se eliminaron (borrado confirmado). Cada usuario conecta **su propio tenant** de WATI. |
+| WhatsApp | Cada usuario conecta **su propia cuenta de WhatsApp Business con Meta** (Cloud API, Embedded Signup; ver `docs/WHATSAPP_META.md`). Las tablas `whatsapp_*`, el bucket y las tres edge functions de la primera integración (2026-07) se eliminaron; la Cloud API vive en la arquitectura de canales actual. |
 | Mensajes de WhatsApp | Tres plantillas de saludo por usuario: saludo (con nombre y cargo del remitente escritos dentro; los botones de Meta no admiten variables), recordatorio y último intento (sin volver a presentarse: el lead ya lo ve en el hilo). Solo el nombre del lead es variable. Botones: "Darse de baja" y "Hola! Qué tal?" (sin nombres: el del remitente confundiría al lead). El mensaje de 5 capas va como texto libre cuando el lead responde (ventana de 24 h). |
 | LinkedIn | Dripify, cada usuario con su cuenta. Ver limitaciones abajo. |
 | Email | Sigue saliendo por Apollo, pero como **mensaje individual** (`emailer_messages` + `send_now`), no como secuencia: así cada lead recibe su email de 5 capas. La pestaña Secuencias sigue para quien la use aparte. |
 | CRM | Estados nuevos: `en_campana`, `conexion_enviada`, `conexion_aceptada`, `respondio`, `dado_de_baja`. |
-| Créditos | Generación IA sigue en 3 por mensaje; **1 crédito por envío** ejecutado por la plataforma (`campaign_send`). WATI y Dripify los paga el usuario. |
+| Créditos | Generación IA sigue en 3 por mensaje; **1 crédito por envío** ejecutado por la plataforma (`campaign_send`). Las plantillas de Meta y Dripify los paga el usuario. |
 | Coach | Al pasar a "reunión agendada" se crea la preparación con el ángulo y la línea de tiempo (PR 3). |
 
 ## Lo que dicen las APIs (leído el 2026-09-01)
 
-### WATI (docs.wati.io)
+### WhatsApp (Cloud API de Meta)
 
-- Auth `Authorization: Bearer <token>`; base `https://live-mt-server.wati.io/<tenant_id>`. Token con scopes por recurso (contactos, plantillas, mensajes).
-- v3 (`/api/ext/v3/…`): `messageTemplates/send` (hasta 10 000 destinatarios, `custom_params` con nombre, `local_message_id` que vuelve en cada webhook), `conversations/messages/text` (solo sesión abierta), `conversations/{target}/messages`, `channels`, `contacts`.
-- v1 sigue siendo la única con **crear plantilla** (`POST /api/v1/whatsApp/templates`), **borrar plantilla** (`DELETE /api/v1/whatsApp/templates/{wabaId}/{name}[/{language}]`) y **crear webhooks** (`POST /api/v2/webhookEndpoints`).
-- **Superficie real, comprobada contra `live-mt-server.wati.io` el 2026-09-14** (sin token, un 405 prueba que la ruta existe pero el método no está permitido, y un 401 que sí lo está):
-
-  | Ruta | POST | GET | PUT | DELETE |
-  |---|---|---|---|---|
-  | `/api/v2/webhookEndpoints` | 401 (existe) | **405** | **405** | **405** |
-  | `/api/v1/whatsApp/templates` | 401 (existe) | — | — | — |
-  | `/api/v1/whatsApp/templates/{wabaId}/{name}[/{language}]` | — | — | — | 401 (existe) |
-
-  O sea: **los webhooks solo se pueden CREAR**. No hay forma de listarlos, editarlos ni borrarlos por API, y el tenant tiene un tope (`"Number of Webhooks exceed limitation"`). Con el cupo lleno el POST siempre falla, aunque la URL correcta ya esté puesta a mano en WATI → Webhooks, y no hay manera de preguntarle a WATI si está. La única prueba es que WATI nos llame: `wati-webhook` sella `config.webhook.last_received_at` en cada callback con la key correcta y de ahí sale el estado que muestra la UI.
-- **El catálogo de plantillas se lee entero** con `GET /api/ext/v3/messageTemplates` (paginado, `status` = `APPROVED` / `PENDING` / `REJECTED` / `DELETED` / `PAUSED`, más `category`, `language_option.value`, `body_original`, `buttons`, `quality`). Una plantilla borrada **sigue apareciendo en el listado con `status: DELETED`**, y Meta **no libera su nombre**: recrearla exige un nombre distinto (por eso las de saludo llevan revisión `_rN`).
-- Un 200 al enviar = aceptado, no entregado. Estado real por webhooks: `templateMessageSent`, `sentMessageDELIVERED/READ/REPLIED`, `templateMessageFailed`, `message` (entrante, con `buttonReply`), `templateReviewed`. WATI no firma los callbacks: autenticamos con un secreto por cuenta en la URL. Reintenta hasta 144 veces si no recibe 200.
-- Límites plan Growth: `sendTemplateMessages` 30 / 10 s.
+La referencia de la API (plantillas, webhooks firmados con `X-Hub-Signature-256`, recibos, códigos de error) está en `docs/WHATSAPP_META.md`.
 
 ### Dripify (api.dripify.com, "Open API" v1)
 
@@ -65,17 +53,17 @@ Campañas (js/campaigns.js, pestaña de Prospección)
    │ escribe campaigns / campaign_steps / campaign_enrollments (RLS por dueño)
    ▼
 campaign-run (edge, pg_cron cada minuto, service role)
-   ├─ whatsapp → _shared/wati.ts → WATI (plantilla A/B/C o texto en sesión)
+   ├─ whatsapp → _shared/whatsapp.ts → Cloud API de Meta (plantilla o texto en sesión)
    ├─ email    → Apollo emailer_messages + send_now (cuenta remitente de la campaña)
    └─ linkedin_connect → _shared/dripify.ts → sube el lead a la campaña de Dripify (queued)
    sincroniza cada 15 min el estado de los leads en Dripify (conexión enviada/aceptada, respondió)
    escribe campaign_events (sent con local_message_id) + inbox_messages (out)
    ▲
-wati-webhook (público, --no-verify-jwt, ?key=<webhook_secret>)
+meta-whatsapp-webhook (público, --no-verify-jwt, firma X-Hub-Signature-256)
    ├─ recibos → campaign_events delivered/read/replied/failed
    └─ entrante → inbox_messages (in) + enrolamiento replied/unsubscribed + CRM
 dripify-webhook (público, ?key=<webhook_secret>): respuestas / aceptaciones que Dripify envía por webhook de campaña
-channel-connect (edge, JWT): conecta WATI (valida, crea 3 plantillas, registra webhook), Dripify (valida key, lee campañas).
+channel-connect (edge, JWT): conecta WhatsApp con Meta (meta_connect, Embedded Signup), Dripify (valida key, lee campañas).
 ```
 
 Tablas: `channel_accounts` (secreto oculto por grants de columna), `campaigns`, `campaign_steps`, `campaign_enrollments`, `campaign_events`, `inbox_messages`. Migración `20260902000001_omnichannel_campaigns.sql`.
@@ -89,10 +77,9 @@ Tablas: `channel_accounts` (secreto oculto por grants de columna), `campaigns`, 
 ## Pasos manuales para poner PR 1 en producción
 
 1. Aplicar la migración (borra las tablas `whatsapp_*` y el bucket `whatsapp-media`).
-2. Desplegar: `channel-connect` y `campaign-run` (con JWT) y `wati-webhook` **con `--no-verify-jwt`** (o Actions → Deploy Edge Functions, que ya lo sabe). Borrar en Supabase las funciones `whatsapp-send`, `whatsapp-webhook`, `whatsapp-followups`.
+2. Desplegar: `channel-connect` y `campaign-run` (con JWT) (o Actions → Deploy Edge Functions, que ya lo sabe). Borrar en Supabase las funciones `whatsapp-send`, `whatsapp-webhook`, `whatsapp-followups`.
 3. Quitar el job `whatsapp-followups` de pg_cron (la migración lo intenta) y crear `campaign-run` cada minuto (el SQL está comentado al final de la migración).
-4. `APOLLO_API_KEY` ya existe; no hacen falta secretos nuevos (cada usuario aporta su token de WATI).
-5. En WATI, si el registro automático del webhook falla, la pestaña muestra la URL para agregarla a mano (WATI → Webhooks, todos los eventos de mensajes).
+4. `APOLLO_API_KEY` ya existe; no hacen falta secretos nuevos. Los de Meta están en `docs/WHATSAPP_META.md`.
 
 ## Campañas v2 · Entrega 1 (2026-09-03): la cadencia como grafo
 
@@ -113,7 +100,7 @@ Plan completo y decisiones en `docs/CAMPAIGN_BUILDER_PLAN.md`. Lo que cambió:
 
 ## Canales dentro de Campañas: Apollo por OAuth (opción B) + respuestas (2026-09-03)
 
-Decisiones del dueño: Apollo sigue siendo el motor de datos y de email, pero **cada cliente conecta SU cuenta de Apollo por OAuth**; la key compartida (`APOLLO_API_KEY`) queda como fallback de la beta. WhatsApp sigue en WATI y LinkedIn en Dripify (token pegado, sin OAuth). En la UI los canales se llaman Email / WhatsApp / LinkedIn y viven dentro de Campañas; la bandeja "Respuestas" permite contestar por WhatsApp (sesión) y email. **LinkedIn no se puede enviar por API** (la Open API de Dripify es de solo lectura y LinkedIn no abre su mensajería a terceros): la respuesta se redacta en la bandeja y "Copiar y abrir LinkedIn" la copia al portapapeles y abre el perfil para pegarla.
+Decisiones del dueño: Apollo sigue siendo el motor de datos y de email, pero **cada cliente conecta SU cuenta de Apollo por OAuth**; la key compartida (`APOLLO_API_KEY`) queda como fallback de la beta. LinkedIn sigue en Dripify (token pegado, sin OAuth); WhatsApp se conecta con Meta directo (popup de Embedded Signup, sin token pegado). En la UI los canales se llaman Email / WhatsApp / LinkedIn y viven dentro de Campañas; la bandeja "Respuestas" permite contestar por WhatsApp (sesión) y email. **LinkedIn no se puede enviar por API** (la Open API de Dripify es de solo lectura y LinkedIn no abre su mensajería a terceros): la respuesta se redacta en la bandeja y "Copiar y abrir LinkedIn" la copia al portapapeles y abre el perfil para pegarla.
 
 ### Lo que dice Apollo (leído el 2026-09-03)
 
@@ -138,22 +125,22 @@ Comprobado en producción: sin `APOLLO_OAUTH_CLIENT_ID` cargado, **todos los usu
 - **`_shared/apollo-auth.ts`**: `resolveApolloAuth(svc, userId)` → `{headers, mode: 'oauth'|'platform', accountEmail, emailAccounts}`; refresca el token si vence en < 5 min y marca la fila `error` (la UI muestra "Reconectar") si el refresh falla, cayendo a la plataforma.
 - **`apollo-proxy`**: usa la credencial del usuario. En modo `oauth` los reveals (`/people/match`) **no cobran créditos de predictable** (los paga el Apollo del cliente). Header de respuesta `X-Apollo-Auth-Mode`.
 - **`campaign-run`**: email con la credencial del usuario (sobre el motor intérprete de la Entrega 1); guarda `provider_refs.apollo_contact_id`, `inbox_messages.campaign_id/enrollment_id`, `payload.subject/provider_thread_id`. **LinkedIn sin tope diario** (se ignora `daily_caps.linkedin`). `syncApolloReplies` cada 15 min (o `{"sync_apollo": true}` en el body): cruza los envíos de los últimos 30 días con `/emailer_messages/search`; `replied` → fila entrante (`provider_message_id = <id>:reply`, cuerpo desde Gmail si está conectado, si no `null` + `reply_class`), enrolamiento `replied`, evento y CRM `respondio`; `bounce`/`spam_blocked` → fila `failed` + evento.
-- **`inbox-send`** (JWT): `{channel:'whatsapp', member_id, body}` (texto de sesión por WATI; fuera de la ventana de 24 h responde 409 `whatsapp_window_closed`), `{channel:'email', member_id, body, subject?}` (borrador + `send_now` por Apollo con la credencial del usuario), `{action:'mark_read', ids}`. 1 crédito por respuesta enviada, sin bloquear.
-- **`wati-webhook` / `dripify-webhook`**: los entrantes llevan `campaign_id` / `enrollment_id` del enrolamiento vivo (o el más reciente).
+- **`inbox-send`** (JWT): `{channel:'whatsapp', member_id, body}` (texto de sesión por la Cloud API de Meta; fuera de la ventana de 24 h responde 409 `whatsapp_window_closed`), `{channel:'email', member_id, body, subject?}` (borrador + `send_now` por Apollo con la credencial del usuario), `{action:'mark_read', ids}`. 1 crédito por respuesta enviada, sin bloquear.
+- **`meta-whatsapp-webhook` / `dripify-webhook`**: los entrantes llevan `campaign_id` / `enrollment_id` del enrolamiento vivo (o el más reciente).
 - **`gmail-proxy`**: la lectura del hilo y el refresh viven ahora en `_shared/gmail.ts` (mismo comportamiento).
 
 ### Pasos manuales para ponerlo en producción
 
 1. Aplicar `20260903000002_channels_apollo_oauth_inbox.sql` (`channel_accounts.provider` acepta `apollo`; `inbox_messages.campaign_id/enrollment_id/read_at` + índices; default de `daily_caps` sin LinkedIn).
 2. Registrar la app OAuth en Apollo (Integrations → API → OAuth/partner app) con redirect `https://predictableai.vanarsi.com/apollo-callback.html` y los scopes de `APOLLO_SCOPES`; cargar en Supabase los secrets `APOLLO_OAUTH_CLIENT_ID` y `APOLLO_OAUTH_CLIENT_SECRET`. Sin ellos todo sigue funcionando en modo plataforma (`APOLLO_API_KEY`).
-3. Desplegar `channel-connect`, `apollo-proxy`, `campaign-run`, `inbox-send`, `gmail-proxy` (con JWT) y `wati-webhook`, `dripify-webhook` (**`--no-verify-jwt`**). Actions → Deploy Edge Functions ya sabe las banderas.
+3. Desplegar `channel-connect`, `apollo-proxy`, `campaign-run`, `inbox-send`, `gmail-proxy` (con JWT) y `meta-whatsapp-webhook`, `dripify-webhook` (**`--no-verify-jwt`**). Actions → Deploy Edge Functions ya sabe las banderas.
 4. La migración también agrega `inbox_messages` a la publicación `supabase_realtime` (la bandeja se refresca sola).
 
 ## Campañas v2 · Entrega 2 (2026-09-10): el builder gráfico
 
 - **`js/campaign-builder.js`** (nuevo, cargado entre `campaign-flow.js` y `campaigns.js`): asistente de cuatro pasos montado por `campaigns.js` en lugar del editor viejo. **Base** (nombre, lista con cuántos leads tienen teléfono / email / LinkedIn, punto de partida: IA, plantilla, clonar, desde cero) → **Cadencia** (línea de tiempo vertical sobre el grafo: tarjetas por canal con el chip de espera, "+" entre tarjetas para WhatsApp / Email / LinkedIn / Condición, la condición como rombo con ramas Sí y No que se vuelven a unir, panel lateral por nodo, validación en vivo con `CampaignFlow.validate` más avisos por canal sin conectar o plantilla sin aprobar, tarjeta fija de la regla de parada) → **Mensajes** (por envío: IA personalizada con ángulo e instrucciones, Mi texto con variables, plantilla de WhatsApp con su estado en Meta; vista previa con un lead real de la lista vía `generate-outreach` modo `step` con JWT, 3 créditos; casilla `review_required`) → **Revisar y lanzar** (resumen, datos faltantes por canal, créditos estimados con `estimateCredits`, ajustes avanzados colapsados: remitente, cuenta de Apollo, zona horaria, ventana, días, topes). "Lanzar campaña" guarda, enrola toda la lista y activa; "Guardar borrador" solo guarda. El builder no toca la base: devuelve el borrador por `onSave` y `campaigns.js` escribe `campaigns` (`flow`, `origin`, `review_required`, …) y enrola.
 - **Plantillas fijas** en `js/campaign-flow.js` (`templates()`: WhatsApp primero, Email primero, LinkedIn primero; los pasos de LinkedIn salen sin campaña de Dripify y la validación pide elegirla), `cloneWithNewIds`, `durationDays`, `nodeTitle`, `delayLabel` y el copy de canales / ángulos / condiciones.
-- **`generate-campaign`** (edge function nueva, JWT): lee `intel_hub_intake` + `client_brief` + `channel_accounts` (plantillas de WATI y campañas de Dripify) + los datos de la lista (teléfonos / emails / LinkedIn) y pide al motor de `outreach` un `{name, rationale, flow}`. El `flow` se valida con `campaign-flow.ts` más reglas de negocio (primer WhatsApp = plantilla, LinkedIn solo con Dripify y una campaña real, condiciones con su paso previo, 4–8 envíos, 10–21 días); si no valida, se reintenta una vez con los errores. Cobra 6 créditos (`outreach_playbook`) solo si sale válida.
+- **`generate-campaign`** (edge function nueva, JWT): lee `intel_hub_intake` + `client_brief` + `channel_accounts` (plantillas de WhatsApp y campañas de Dripify) + los datos de la lista (teléfonos / emails / LinkedIn) y pide al motor de `outreach` un `{name, rationale, flow}`. El `flow` se valida con `campaign-flow.ts` más reglas de negocio (primer WhatsApp = plantilla, LinkedIn solo con Dripify y una campaña real, condiciones con su paso previo, 4–8 envíos, 10–21 días); si no valida, se reintenta una vez con los errores. Cobra 6 créditos (`outreach_playbook`) solo si sale válida.
 - **Detalle de campaña** (`campaigns.js`): la misma línea de tiempo en solo lectura (`CampaignBuilder.renderTimeline`) con contadores por nodo sacados de `campaign_events.node_id` (enviados, entregados, leídos, abiertos, respondieron, omitidos, fallaron; Sí / No en las condiciones) y "en espera" desde `campaign_enrollments.next_node_id`; la tabla de leads muestra el paso actual y la rama tomada (`branch_path`); la **bandeja de revisión** lista los `campaign_messages` en `draft` (editar asunto / cuerpo, aprobar uno o todos, omitir el paso) y los `error` con su motivo, y se refresca por realtime.
 - **Se retiró**: `campaign_steps` (migración `20260910000001_drop_campaign_steps.sql`, la función `campaign_flow_from_steps` y el camino legado de `campaign-run`), el editor de filas (`renderEditor` / `renderStepRow`) y `recommendedSteps`.
 
@@ -169,7 +156,7 @@ Comprobado en producción: sin `APOLLO_OAUTH_CLIENT_ID` cargado, **todos los usu
 ### Lo que se comprobó en las APIs
 
 - **Dripify** (api.dripify.com, releído el 2026-09-14): los únicos endpoints son `GET /leads`, `GET /leads/{id}`, `GET /leads/{id}/activity`, `POST /leads/search`, `GET /campaigns`, `GET /campaigns/{id}/lead-lists`, `GET /campaigns/{id}/statistics`, `POST /campaigns/{id}/leads`, `GET /teams`, `GET /teams/{id}/members`. **No existe crear campaña, crear secuencia, enviar mensaje ni fijar campos personalizados.** Por eso "crear campañas de LinkedIn desde Predictable y que se suban solas" se resuelve así: la campaña se diseña aquí y se vincula por nombre a la que el usuario crea en Dripify; a partir de ahí el enrolamiento de leads sí es automático. Responder por LinkedIn desde la app sigue siendo copiar el texto y abrir el chat (`inbox-send` responde 501 `linkedin_send_unavailable` si alguien lo intenta por API).
-- **WATI**: fuera de la ventana de 24 h solo acepta plantillas; la bandeja ofrece las tres de saludo aprobadas (`inbox-send` `{channel:'whatsapp', template:'a'|'b'|'c'}`).
+- **WhatsApp**: fuera de la ventana de 24 h Meta solo acepta plantillas; la bandeja reabre la conversación con una plantilla aprobada (`inbox-send` con el nombre de la plantilla).
 
 ### Campañas de LinkedIn (`js/linkedin-campaigns.js` + tabla `linkedin_campaigns`)
 
@@ -180,13 +167,13 @@ Comprobado en producción: sin `APOLLO_OAUTH_CLIENT_ID` cargado, **todos los usu
 ### Motor: un lead sin el dato del canal NO detiene la cadencia
 
 - `campaign-run`: sin teléfono → WhatsApp `skipped` y sigue; sin email → email `skipped`; sin URL de LinkedIn → paso `skipped`. Antes eran `stop` y el enrolamiento quedaba en `error` sin probar los otros canales.
-- Nuevo modo `fail`: un rechazo del proveedor en un envío concreto (WATI rechazó, Apollo no envió, Dripify no aceptó el perfil) registra `failed` y el lead sigue con el siguiente paso. `stop` queda solo para fallos estructurales (el lead ya no existe). `hold` (canal sin conectar, plantilla sin aprobar) registra el evento una sola vez por motivo.
+- Nuevo modo `fail`: un rechazo del proveedor en un envío concreto (Meta rechazó el envío, Apollo no envió, Dripify no aceptó el perfil) registra `failed` y el lead sigue con el siguiente paso. `stop` queda solo para fallos estructurales (el lead ya no existe). `hold` (canal sin conectar, plantilla sin aprobar) registra el evento una sola vez por motivo.
 - El pase "preparar" no genera (ni cobra) el mensaje IA de un paso que se va a omitir por falta de email/teléfono.
 - `syncDripify` guarda en `inbox_messages` (dirección `out`, sin texto) la conexión enviada y cada mensaje que Dripify manda desde la campaña, para que la bandeja muestre lo enviado por LinkedIn aunque el webhook "After message sent" no esté configurado.
 
 ### Bandeja (`js/campaigns.js`, vista `inbox`, entrada "Bandeja" en la barra lateral)
 
-- Muestra TODO `inbox_messages`: lo enviado por el motor (con la campaña y el paso), lo que salió de la UI de WATI o de la cuenta de LinkedIn, y cada respuesta. Filtros: estado (sin responder / sin leer / respondieron / solo enviados), canal, campaña y búsqueda.
+- Muestra TODO `inbox_messages`: lo enviado por el motor (con la campaña y el paso), lo que salió de la app de WhatsApp Business (coexistencia) o de la cuenta de LinkedIn, y cada respuesta. Filtros: estado (sin responder / sin leer / respondieron / solo enviados), canal, campaña y búsqueda.
 - Contactos que no están en ninguna lista (número que escribió, perfil que respondió en Dripify) aparecen con el nombre que mandó el proveedor (`payload.lead` / `payload.senderName`), etiqueta "sin lista" y el botón "Guardar en una lista" (`prospectingData.addManualMember` + `inbox-send link_member`, que enlaza las filas por `contact_ref`). `dripify-webhook` ya no descarta esos hilos.
 - Se responde por el canal que tenga dato (teléfono → WhatsApp, email → Email, URL → LinkedIn), no solo por el que escribió el lead. WhatsApp: texto en la ventana de 24 h o plantilla de saludo aprobada si se cerró; un número sin lista se contesta con `contact_ref`.
 - El badge de "sin leer" y el realtime siguen igual (`inbox_messages` en `supabase_realtime`).
@@ -208,19 +195,11 @@ Comprobado en producción: sin `APOLLO_OAUTH_CLIENT_ID` cargado, **todos los usu
 
 **Cómo quedó:**
 
-- `channel-connect sync_templates` es ahora una sincronización bilateral de verdad: guarda el **catálogo completo** del tenant en `config.templates.all` (nombre, estado de Meta, categoría, idioma, cuerpo, pie, botones, calidad, última modificación), refresca los números (de ahí sale el `waba_id` que exige el borrado), reconcilia contra ese catálogo las tres ranuras de saludo (`config.templates.items` — una que ya no está queda en `DELETED`/`MISSING`, no "aprobada" para siempre) y revisa el webhook. Lo mismo hace `wati-webhook` cuando llega `templateReviewed`.
-- **Crear** (`create_template`) y **borrar** (`delete_template`) desde la plataforma. La validación del borrador vive en `_shared/wati.ts#validateTemplateDraft` (pura, cubierta por `wati.test.ts`): normaliza el nombre como lo quiere Meta, exige cuerpo de 10–1024 caracteres, corta en 5 variables, rechaza tres saltos de línea seguidos y las llaves mal escritas, y limita los botones a 3 de 25 caracteres. Rebotar aquí es gratis; rebotar en Meta cuesta una revisión y quema el nombre.
-- **Recrear las ranuras muertas** lo hace el propio `sync_templates` (llegó en el PR #209): `ensureTemplates` busca en el tenant todas las revisiones de la ranura, reutiliza la mejor viva y, si todas están muertas, crea la siguiente (`px_hola_1_v3_<hash>_r2`) porque Meta no reutiliza el nombre de una borrada en 30 días. El botón "Volver a crear" de la pestaña de WhatsApp es esa misma llamada. Borrar desde la plataforma una plantilla que es ranura de saludo dispara la misma reparación.
-- La **bandeja** (`inbox-send`) usa la misma clasificación terminal que el motor (`wati.isTemplateDead`): una plantilla muerta se rechaza nombrando su estado en vez de decir "aún no está aprobada".
+- `channel-connect sync_templates` es ahora una sincronización bilateral de verdad: guarda el **catálogo completo** de la cuenta de WhatsApp en `config.templates.all` (nombre, estado de Meta, categoría, idioma, cuerpo, pie, botones, calidad, última modificación), refresca los números (de ahí sale el `waba_id` que exige el borrado), reconcilia contra ese catálogo las tres ranuras de saludo (`config.templates.items` — una que ya no está queda en `DELETED`/`MISSING`, no "aprobada" para siempre) y revisa el webhook. Lo mismo hace `meta-whatsapp-webhook` cuando llega `message_template_status_update`.
+- **Crear** (`create_template`) y **borrar** (`delete_template`) desde la plataforma. La validación del borrador vive en `_shared/whatsapp-policy.ts#validateTemplateDraft` (pura, cubierta por `whatsapp-policy.test.ts`): normaliza el nombre como lo quiere Meta, exige cuerpo de 10–1024 caracteres, corta en 5 variables, rechaza tres saltos de línea seguidos y las llaves mal escritas, y limita los botones a 3 de 25 caracteres. Rebotar aquí es gratis; rebotar en Meta cuesta una revisión y quema el nombre.
+- **Recrear las ranuras muertas** lo hace el propio `sync_templates` (llegó en el PR #209): `ensureTemplates` buscaba en el catálogo todas las revisiones de la ranura, reutiliza la mejor viva y, si todas están muertas, crea la siguiente (`px_hola_1_v3_<hash>_r2`) porque Meta no reutiliza el nombre de una borrada en 30 días. El botón "Volver a crear" de la pestaña de WhatsApp es esa misma llamada. Borrar desde la plataforma una plantilla que es ranura de saludo dispara la misma reparación.
+- La **bandeja** (`inbox-send`) usa la misma clasificación terminal que el motor (`isTemplateDead` de `_shared/whatsapp-policy.ts`): una plantilla muerta se rechaza nombrando su estado en vez de decir "aún no está aprobada".
 - La **bandeja** puede reabrir la ventana de 24 h con cualquier plantilla **aprobada** del catálogo, no solo con las tres de saludo (`inbox-send` acepta el nombre además de `"a"|"b"|"c"`; las variables se rellenan con los campos del lead y, si falta alguno, se rechaza con el nombre de la variable en vez de dejar que Meta rebote el envío).
-
-### Webhook de WhatsApp: por qué el error no se iba
-
-`connect_wati` reintentaba el `POST /api/v2/webhookEndpoints` cada vez que la fila no decía `registered: true`. En un tenant con el cupo lleno eso falla siempre —aunque el webhook correcto esté puesto— y `sync_templates` ni siquiera lo miraba, así que el aviso rojo era permanente. Ahora:
-
-1. `wati-webhook` sella `config.webhook.last_received_at` en cada callback válido (como mucho una escritura cada 5 min).
-2. `ensureWebhook` deriva el estado en orden: ya nos llamó → funciona; lo registramos nosotros → registrado (y **no se reintenta**: un POST de más solo choca contra el tope y dejaría la fila en "sin registrar", encendiendo una alarma falsa); si no, intenta el POST y, si WATI responde el tope, lo marca `limit` y se lo explica al usuario en español.
-3. La UI ofrece **Reintentar registro** y **Ya lo agregué en WhatsApp** (`verify_webhook {confirmed:true}`), que anota la confirmación del usuario y queda en verde cuando llegue el primer mensaje.
 
 ---
 
@@ -229,8 +208,8 @@ Comprobado en producción: sin `APOLLO_OAUTH_CLIENT_ID` cargado, **todos los usu
 **El problema:** la lógica asumía tres pasos de WhatsApp con tres plantillas predeterminadas que Predictable creaba al conectar ("Saludo 1 / Recordatorio / Último intento", `config.templates.items`), y cada paso apuntaba a una ranura (`template_a/b/c`). Una campaña puede tener cuantos WhatsApp quiera, cada uno con la plantilla que el usuario decida.
 
 **Cómo quedó:**
-- `channel-connect` ya no crea ni recrea plantillas (`ensureTemplates`, `refreshTemplateStatus` y `assign_template` se eliminaron). `connect_wati` y `sync_templates` solo leen el catálogo (`config.templates.all`), los números y el webhook; `saveWatiSync` escribe con `patchChannelConfig`. La firma (`config.sender`) solo sirve para sugerir el texto.
-- La pestaña de WhatsApp es el catálogo: estado de Meta, «usada en N campañas», «↻ Sincronizar», «+ Nueva plantilla» y «Borrar». El formulario sugiere `Hola {{name}}, te saluda <nombre>, <cargo> de <empresa>. Qué tal todo?` con el botón `Hola <nombre>! Todo bien, y tú?` (si pasa de 25 caracteres, `Todo bien, y tú?`). Nombre, cargo y empresa del remitente van escritos en el texto: en el envío `{{company}}` es la empresa del LEAD, y Meta no admite variables en los botones. **"Darse de baja" va siempre primero** (`validateTemplateDraft`, `UNSUBSCRIBE_BUTTON`): es lo que `wati-webhook` reconoce como baja.
+- `channel-connect` ya no crea ni recrea plantillas (`ensureTemplates`, `refreshTemplateStatus` y `assign_template` se eliminaron). `sync_templates` solo lee de Meta el catálogo (`config.templates.all`) y el número, y escribe con `patchChannelConfig`. La firma (`config.sender`) solo sirve para sugerir el texto.
+- La pestaña de WhatsApp es el catálogo: estado de Meta, «usada en N campañas», «↻ Sincronizar», «+ Nueva plantilla» y «Borrar». El formulario sugiere `Hola {{name}}, te saluda <nombre>, <cargo> de <empresa>. Qué tal todo?` con el botón `Hola <nombre>! Todo bien, y tú?` (si pasa de 25 caracteres, `Todo bien, y tú?`). Nombre, cargo y empresa del remitente van escritos en el texto: en el envío `{{company}}` es la empresa del LEAD, y Meta no admite variables en los botones. **"Darse de baja" va siempre primero** (`validateTemplateDraft`, `UNSUBSCRIBE_BUTTON`): es lo que `recordInbound` (`_shared/whatsapp-inbound.ts`) reconoce como baja. (Desde el 2026-10-09 los botones son opcionales.)
 - Grafo: `content.kind = 'template'` + `settings.template_name`. Un paso de WhatsApp sin plantilla no valida ("elige una plantilla de WhatsApp") y la campaña no se puede lanzar. `template_a/b/c` se normalizan a `template` + `settings.template_slot`; el motor resuelve la ranura con `config.templates.items` (que se conserva tal cual) y el builder la reescribe con el nombre al abrir la campaña. La migración `20261002000001_whatsapp_step_templates.sql` convirtió las campañas existentes al nombre que cada ranura enviaba.
 - `campaign-run`: llena cada variable de la plantilla con el dato del lead (nombre, nombre completo, empresa, cargo); si falta uno o el paso no tiene plantilla, `skipped` y sigue con el canal siguiente. Plantilla muerta = `skipped`; en revisión = `hold`.
 - `generate-campaign` recibe el catálogo (aprobadas primero, luego en revisión; nunca las muertas) y propone una por paso por nombre; `businessErrors` rechaza un nombre que no esté en la lista. Sin plantillas, no propone WhatsApp.
@@ -286,8 +265,8 @@ existen (`campaign_events`), ninguna inventada:
 |---|---|
 | `linkedin_connection_sent` | evento `connection_sent` de Dripify (o ya aceptada) |
 | `linkedin_connected` | `campaign_enrollments.linkedin_connected_at` |
-| `whatsapp_delivered` | recibo `delivered` de WATI (o leído/respondido) |
-| `whatsapp_read` | recibo `read` de WATI |
+| `whatsapp_delivered` | recibo `delivered` de Meta (o leído/respondido) |
+| `whatsapp_read` | recibo `read` de Meta |
 | `email_delivered` | `sent` de email y ningún `failed` |
 | `email_opened` | apertura que reporta Apollo |
 | `email_bounced` | `failed` de email (rebote, bloqueo por spam o rechazo del envío) |
@@ -340,39 +319,32 @@ el lead, sin volver a presentarse ni soltar el pitch.
    en campañas de un solo envío (una de conexión + una por mensaje) y apuntar
    los pasos a ellas.
 
-## Reacciones con emoji en la Bandeja — solo entrantes (2026-10-01)
+## Reacciones, archivos y notas de voz en la Bandeja (2026-10-01)
 
-- **Enviar reacciones NO es posible con la API de WATI.** El 2026-09-30 se probó el endpoint no documentado `POST /{tenant}/api/v1/sendDirectSendMessage/{número}` con `{ type: "reaction", text: <emoji>, replyContextId: <wamid>, localMessageId, category: "utility" }`. WATI lo rechaza: «Type must be 'text' or 'interactive'». El índice completo de docs.wati.io/llms.txt (releído el 2026-10-01) no tiene ningún endpoint de reacciones, ni en v1 ni en v3: solo texto, archivos, interactivos, plantillas e indicador de escritura. La bandeja web de WATI sí reacciona, pero por su backend interno con la sesión del agente, no con el token de la API.
-- **Archivos desde la bandeja (2026-10-01)**: fotos (solo JPEG/PNG, ≤ 5 MB: Meta no acepta otra imagen como foto, así que sale como documento), video MP4/3GPP, audio y documentos (≤ 16 MB) con pie opcional, por `POST /api/ext/v3/conversations/messages/file` (multipart: `target` = `<canal>:<teléfono>`, `file`, `caption`). Misma ventana de 24 h que el texto. `inbox-send` recibe el archivo como multipart y guarda la fila con `payload.type/media/wati_id/file_name`. Los archivos salientes (desde la bandeja o desde la UI de WATI) se ven en la bandeja igual que los entrantes: antes `isMediaMsg` en `js/campaigns.js` solo aceptaba `direction = 'in'` y la foto que mandabas desde WATI quedaba como su pie de texto.
-- **Notas de voz desde la bandeja (2026-10-06)**: botón «🎤 Nota de voz» junto a «Adjuntar» (solo WhatsApp, dentro de la ventana de 24 h). Se graba en el navegador con `MediaRecorder` (hasta 10 min; se escucha antes de enviar y se puede descartar) y sale por el mismo `POST …/messages/file` que cualquier audio, con `voice=1` en el multipart → `payload.voice = true`. **Chrome y Edge solo graban `audio/webm;codecs=opus` y WhatsApp no acepta WebM** (de audio solo AAC, MP4, MPEG, AMR y OGG/Opus): `inbox-send` le cambia el contenedor a Ogg sin recodificar (`_shared/webm-opus.ts`, `deno test`; validado con una grabación real de Chromium y ffmpeg). Firefox ya graba OGG y Safari MP4/AAC: pasan tal cual. **WhatsApp no admite pie en un audio**: si escribiste texto junto a la nota, la bandeja manda primero el audio y después el texto como mensaje aparte (dos envíos, dos cobros). Salir de la Bandeja mientras grabas corta el micrófono y deja la nota adjunta.
-- **Decisión del dueño (2026-10-01):** quitar el botón. La bandeja ya no ofrece reaccionar; `inbox-send` responde 410 `reaction_unsupported` a `action: "react"` (solo le llega a una pestaña con la versión vieja) y `wati.sendReaction` se borró. No lo resucites mientras WATI no publique un endpoint de reacciones; si lo publica, se reconstruye desde el PR #270 apuntando a ese endpoint.
-- **Entrantes (siguen vivas):** el webhook `message` trae `type: "reaction"` cuando el lead reacciona. `wati.parseReaction` lee las formas posibles (`reaction`/`data` al estilo Meta, o `text` + `replyContextId`) y el webhook guarda además `payload.reaction_raw` con lo que llegó. Quitar una reacción no detiene la cadencia ni cambia el CRM.
+- **Reacciones:** con Meta directo la Bandeja reacciona y quita reacciones (ver «Reacciones salientes con Meta» abajo). Las reacciones que manda el lead llegan por `meta-whatsapp-webhook` con `type: "reaction"`. Quitar una reacción no detiene la cadencia ni cambia el CRM.
+- **Archivos desde la bandeja**: fotos (solo JPEG/PNG, ≤ 5 MB: Meta no acepta otra imagen como foto, así que sale como documento), video MP4/3GPP, audio y documentos (≤ 16 MB) con pie opcional. El archivo se sube a Meta (`POST /{phone_number_id}/media`, `uploadMedia` de `_shared/meta-whatsapp.ts`) y se envía por su id. Misma ventana de 24 h que el texto. `inbox-send` recibe el archivo como multipart y guarda la fila con `payload.type/media/file_name`. Los archivos salientes (desde la bandeja o desde la app de WhatsApp Business en coexistencia) se ven en la bandeja igual que los entrantes.
+- **Notas de voz desde la bandeja (2026-10-06)**: botón «🎤 Nota de voz» junto a «Adjuntar» (solo WhatsApp, dentro de la ventana de 24 h). Se graba en el navegador con `MediaRecorder` (hasta 10 min; se escucha antes de enviar y se puede descartar) y sale por el mismo envío de archivo que cualquier audio, con `voice=1` en el multipart → `payload.voice = true`. **Chrome y Edge solo graban `audio/webm;codecs=opus` y WhatsApp no acepta WebM** (de audio solo AAC, MP4, MPEG, AMR y OGG/Opus): `inbox-send` le cambia el contenedor a Ogg sin recodificar (`_shared/webm-opus.ts`, `deno test`; validado con una grabación real de Chromium y ffmpeg). Firefox ya graba OGG y Safari MP4/AAC: pasan tal cual. **WhatsApp no admite pie en un audio**: si escribiste texto junto a la nota, la bandeja manda primero el audio y después el texto como mensaje aparte (dos envíos, dos cobros). Salir de la Bandeja mientras grabas corta el micrófono y deja la nota adjunta.
 - **Guardado:** una reacción es una fila de `inbox_messages` con `payload.type = "reaction"`, `payload.emoji` (vacío = reacción quitada) y `payload.reacts_to` (wamid del mensaje reaccionado). La bandeja la pinta como chip debajo del mensaje, no como globo, y no la cuenta en «enviados / recibidos».
-
-## Un tenant de WATI en varias cuentas (2026-10-08)
-
-El mismo WATI puede estar conectado en más de una cuenta de Predictable, y la clave única de `inbox_messages` es `(provider, provider_message_id)`, sin `user_id`. La cuenta que sincronizaba (o recibía el webhook) primero se quedaba con la respuesta y la del dueño del lead ya no podía guardarla: el 2026-10-08, 212 mensajes de los leads de una cuenta quedaron en otra que nunca les escribió. Regla: un número es de la cuenta que lo tiene en sus listas o le escribió desde Predictable (`knowsPhone` en `_shared/wati-history.ts`; lo copiado del historial de WATI no cuenta). `wati-webhook` y la sincronización dejan pasar los números de otra cuenta del mismo tenant (`ownerElsewhere`), y la sincronización del dueño recupera las filas que otra cuenta se llevó (`reclaimFromSiblings`). Un número que no es de nadie se guarda como siempre.
 
 ## WhatsApp directo con Meta: Embedded Signup v4 + coexistencia (2026-10-17)
 
-Decisión del dueño: Predictable se vuelve Tech Provider de Meta y revierte la regla del 2026-09-02 («WhatsApp sale SOLO por WATI»). El cliente conecta su número desde un popup de Meta, y puede ser el mismo que ya usa en la app de WhatsApp Business (coexistencia). WATI sigue funcionando igual para quien ya lo tiene. Con las dos cuentas conectadas, los envíos salen por Meta.
+Decisión del dueño: Predictable se vuelve Tech Provider de Meta. El cliente conecta su número desde un popup de Meta, y puede ser el mismo que ya usa en la app de WhatsApp Business (coexistencia). Desde el 2026-12-21 es el único camino de WhatsApp.
 
 - **Conexión:** `channel-connect meta_connect`.
 - **Webhook:** `meta-whatsapp-webhook` (`--no-verify-jwt`, firma `X-Hub-Signature-256`).
 - **Adaptador común:** `_shared/whatsapp.ts`, que usan el motor, la Bandeja y la pestaña de WhatsApp.
 - **Cliente de la Graph API:** `_shared/meta-whatsapp.ts`.
-- **Lógica compartida con WATI:** la política (plantillas muertas, fallas de plantilla, bloqueos de cuenta) sigue en `_shared/wati.ts`, los recibos pasan por `recordCampaignReceipt` y los entrantes del lead por `_shared/whatsapp-inbound.ts#recordInbound` (también `wati-webhook`). Los dos proveedores usan la misma.
+- **Política y eventos:** la política de envío (plantillas muertas, fallas de plantilla #132xxx, bloqueo de cuenta #131037, validación del borrador) vive en `_shared/whatsapp-policy.ts`, los recibos pasan por `_shared/whatsapp-receipts.ts#recordCampaignReceipt` y los entrantes del lead por `_shared/whatsapp-inbound.ts#recordInbound`.
 - **Monitor de calidad del número:** `config.quality`. Avisa antes del bloqueo y, si la calidad llega a rojo, el motor retiene las campañas. El usuario puede desactivar esa retención.
 
 El diseño completo y la guía de configuración para el dueño (app de Meta, App Review, Facebook Login for Business, secrets) están en `docs/WHATSAPP_META.md`.
 
 ### Reacciones salientes con Meta (2026-10-17)
 
-Con WhatsApp directo con Meta, la Bandeja permite reaccionar con emoji. Con WATI sigue sin poder hacerse, porque su API no lo permite (ver «Reacciones con emoji en la Bandeja»).
+Con WhatsApp directo con Meta, la Bandeja permite reaccionar con emoji.
 
 - **Dónde aparece:** cada mensaje de una conversación de Meta que tiene WAMID muestra «🙂 Reaccionar». El selector ofrece el set rápido de WhatsApp. Tocar otra vez el emoji que ya pusiste lo quita; también se puede quitar con «Quitar».
 - **Cómo se envía:** `inbox-send {action:"react", id, emoji}` llama a `meta.sendReaction` (`type: "reaction"`). Aplica la misma ventana de 24 h que el texto. La reacción se guarda como fila saliente con `payload.type = "reaction"`, `reacts_to` (el WAMID) y `reacts_to_id` (la fila), y la bandeja la pinta como chip «mine» bajo el mensaje.
-- **Con un mensaje de WATI** responde 410 `reaction_unsupported`, como antes.
 - **Quién decide si se puede reaccionar:** `_shared/whatsapp.ts#reactableWamid` (cubierto por `deno test`), con su espejo `canReactTo` en `js/campaigns.js`.
 
 ## ¿Está en WhatsApp? — antes de gastar una plantilla (2026-10-17)
@@ -382,15 +354,15 @@ Roadmap GTM OS §4. En los datos B2B latinos muchos «teléfonos» son fijos o e
 ### Lo que se investigó (2026-10-17)
 
 - **Meta no tiene una validación previa al envío.** El nodo `contacts`, que decía si un número estaba en WhatsApp, cambió de función: desde la v2.43 de la On-Premises API ya no da el estado del número y siempre responde `valid` con un `wa_id`. La Cloud API nunca lo tuvo. Lo que recomienda Meta es enviar directo al número y leer el resultado ([docs de Meta sobre `contacts`](https://developers.secure.facebook.com/docs/whatsapp/api/contacts), [Blip: se descontinuó el check contact](https://community.blip.ai/blip-updates-english-41/check-contact-for-on-premise-customers-discontinued-by-whatsapp-3197)).
-- **WATI no publica ningún endpoint para validar números.** Su ayuda solo dice que el resultado («Message undeliverable», número inválido) se ve en el historial de la campaña después del envío ([WATI: errores comunes de campañas](https://support.wati.io/en/articles/11463447-how-to-troubleshoot-common-campaign-errors)). Ningún BSP ofrece una validación oficial: los que existen solo reenvían el resultado del envío.
+- **Ningún BSP ofrece una validación oficial**: los que existen solo reenvían el resultado del envío.
 - **Los «WhatsApp checkers» de terceros (Zyla Labs y similares) no se usan.** Validan números con cuentas de WhatsApp automatizadas, lo que va contra los términos de Meta y pone en riesgo los números del cliente.
 - **Cómo aprender del envío: #131026 «Message undeliverable».** Meta lo devuelve si el número no está en WhatsApp, si bloqueó al negocio, si no aceptó los términos o si tiene una app muy vieja, y por privacidad no dice cuál de las cuatro fue ([360dialog: mensajes de error](https://docs.360dialog.com/partner/help-and-support/error-messages), [Fyno: 131026](https://www.fyno.io/blog/top-reasons-why-your-whatsapp-messages-are-failing-or-error-code-131026-and-1026-cltwuhs510009uw10yerk1onq/)). En cualquiera de esos casos una segunda plantilla tampoco llega, así que basta con un 131026 para marcar el número. No se confunde con 131049 (tope de marketing de Meta, que es temporal) ni con 131037 o 132xxx (problemas de la cuenta o de la plantilla, que ya se manejan aparte).
-- **Costo: Meta no cobra una plantilla que no se entrega.** Desde el 2025-07-01 se cobra por mensaje entregado ([precios de Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing.md); [Klaviyo](https://help.klaviyo.com/hc/en-us/articles/40116442241179) confirma que no factura los «Message Undeliverable»). WATI no publica si descuenta saldo por un envío fallido. Por eso el «ahorro» que muestra la UI es en **envíos de plantilla evitados**, no en dinero: el lead pasa directo al canal siguiente en vez de esperar la demora de un paso que no iba a llegar. No hay evidencia oficial de que un 131026 baje la calificación del número; la bajan los bloqueos y los reportes. Aun así, insistir con números que no responden es ruido que no conviene.
+- **Costo: Meta no cobra una plantilla que no se entrega.** Desde el 2025-07-01 se cobra por mensaje entregado ([precios de Meta](https://developers.facebook.com/documentation/business-messaging/whatsapp/pricing.md); [Klaviyo](https://help.klaviyo.com/hc/en-us/articles/40116442241179) confirma que no factura los «Message Undeliverable»). Por eso el «ahorro» que muestra la UI es en **envíos de plantilla evitados**, no en dinero: el lead pasa directo al canal siguiente en vez de esperar la demora de un paso que no iba a llegar. No hay evidencia oficial de que un 131026 baje la calificación del número; la bajan los bloqueos y los reportes. Aun así, insistir con números que no responden es ruido que no conviene.
 
 ### Cómo quedó
 
 - **`_shared/phone-lines.ts`** (espejo exacto `js/phone-lines.js`) no repite los planes de numeración: toma el tipo de línea del normalizador del waterfall, `_shared/phone-latam.ts` (PR #346, con su espejo `js/phone-latam.js`). Ese normalizador ya cubre MX, CO, CL, PE, AR, BR y el resto de Latam, con las reglas y fuentes de `docs/ENRICHMENT_WATERFALL.md`. Las cuatro respuestas posibles son `mobile`, `landline`, `switchboard` y `unknown`, y se calculan con el número, el país del lead y el `phone_type` guardado por el waterfall. Si la fila es anterior al waterfall, se usa el tipo que Apollo puso a ese número en `snapshot.phone_numbers`. México no se distingue por el número desde la marcación a 10 dígitos (solo el `52 1` delata un celular), y en Argentina un celular sin el 9 se escribe igual que un fijo. `whatsappReach` da el veredicto en este orden: lo aprendido, luego el tipo de línea. Un fijo o un conmutador no recibe la plantilla. Ante la duda (un `unknown`, o un número que no calza con su plan) se envía. En los números válidos coincide con `whatsappCapable` del waterfall.
-- **`whatsapp_reachability`** (migración `20261018162000`) guarda una fila por usuario y número (`reachKey`: `52 1`/`54 9` = `52`/`54`) con `no_whatsapp` o `has_whatsapp`. Solo la service role escribe ahí (`_shared/wa-reachability.ts`): `campaign-run` cuando WATI rechaza el envío, `recordCampaignReceipt` con el recibo (webhook y reconciliación) y `wati-webhook` cuando el número escribe. Va por número para que la marca valga en todas las listas y campañas. Va por usuario para no revelar a quién le escribió otro cliente. El usuario puede borrar una marca desde Listas con «Volver a intentar».
+- **`whatsapp_reachability`** (migración `20261018162000`) guarda una fila por usuario y número (`reachKey`: `52 1`/`54 9` = `52`/`54`) con `no_whatsapp` o `has_whatsapp`. Solo la service role escribe ahí (`_shared/wa-reachability.ts`): `campaign-run` cuando Meta rechaza el envío, `recordCampaignReceipt` con el recibo del webhook y `recordInbound` cuando el número escribe. Va por número para que la marca valga en todas las listas y campañas. Va por usuario para no revelar a quién le escribió otro cliente. El usuario puede borrar una marca desde Listas con «Volver a intentar».
 - **Motor:** antes de cada WhatsApp, un fijo, un conmutador o un número sin WhatsApp confirmado se omite (`skipped`) con su motivo y el lead sigue con el siguiente canal. Un recibo de entrega o un mensaje del lead lo confirma, y eso pesa más que la heurística: un fijo con WhatsApp Business ya no se omite.
 - **UI:** en Listas cada teléfono lleva «WhatsApp confirmado / Probable WhatsApp / Por confirmar / Fijo / Conmutador / Sin WhatsApp (confirmado)» (en lugar de la píldora Móvil / Fijo / Conmutador del waterfall), más un resumen con las plantillas que no se mandan. En el enrolamiento la columna Teléfono muestra lo mismo, y el aviso calcula los envíos evitados según los pasos de plantilla de la cadencia.
 
@@ -398,7 +370,7 @@ Roadmap GTM OS §4. En los datos B2B latinos muchos «teléfonos» son fijos o e
 
 - **Una sola lista por usuario** (`suppression_entries`, migración `20261017000004`): email, teléfono, dominio o LinkedIn, en «todos los canales» o en email / WhatsApp / LinkedIn / llamadas. El chequeo es `isSuppressed(db, userId, canal, contacto)` en `_shared/suppression.ts` (`deno test`). Teléfonos: se busca por los 8 últimos dígitos y se confirma con `samePhone` (con o sin código de país, 521/549 de WhatsApp, 0 de troncal).
 - **`campaign-run` la revisa antes de cada envío** (`assertNotSuppressed`): suprimido en el canal del paso → `skipped` con el motivo y sigue la cadencia; si la lista no se puede leer, `hold_short` (1 h), nunca envía a ciegas. El enrolamiento (Campañas → `suppression` `check_members`, y `campaigns.enroll` de la API) omite a quien está suprimido en todos los canales de la campaña.
-- **Las bajas llegan solas** con `recordOptOut`: botón «Darse de baja» o texto de baja por WhatsApp (`wati-webhook`, también si el número no es de ningún lead), respuesta «no me escribas» por email (solo con Gmail conectado: Apollo no entrega el texto) y el `unsubscribe` de Apollo (enlace de baja del correo) en `campaign-run`, respuesta por LinkedIn en `dripify-webhook`. Cada una: enrolamiento `unsubscribed`, evento `opted_out`, CRM `dado_de_baja` y la supresión de todos los datos del lead en todos los canales (decisión del dueño).
+- **Las bajas llegan solas** con `recordOptOut`: botón «Darse de baja» o texto de baja por WhatsApp (`recordInbound`, también si el número no es de ningún lead), respuesta «no me escribas» por email (solo con Gmail conectado: Apollo no entrega el texto) y el `unsubscribe` de Apollo (enlace de baja del correo) en `campaign-run`, respuesta por LinkedIn en `dripify-webhook`. Cada una: enrolamiento `unsubscribed`, evento `opted_out`, CRM `dado_de_baja` y la supresión de todos los datos del lead en todos los canales (decisión del dueño).
 - **Detección estricta**: antes, en WhatsApp bastaba con que el mensaje empezara con «baja», «stop» o «cancelar» («Cancelar la reunión de mañana» daba de baja). Ahora solo el botón, una respuesta de una palabra («BAJA», «STOP») o una frase explícita («no me escribas», «sáquenme de su lista», «unsubscribe»…). «No me interesa» es una respuesta, no una baja.
 - **Dialer**: antes de marcar, `isSuppressed(db, userId, "phone", { phone })` desde una edge function o `window.suppression.check({ channel: 'phone', phone })` desde el navegador (acción `check` de la edge function `suppression`). Si la lista no se pudo leer, la llamada falla (503): no se marca.
 - **El envío de email propio** (buzones propios, 2026-10-18) registra sus bajas aquí: el enlace List-Unsubscribe con `recordOptOut(..., source: "list_unsubscribe")` y la respuesta «baja» al buzón con `source: "reply"`. Ver `docs/EMAIL_PROPIO.md`.

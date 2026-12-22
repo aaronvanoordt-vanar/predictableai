@@ -1,7 +1,7 @@
 // Escritura de channel_accounts.config sin pisar lo que otro proceso escribió.
 //
-// `config` es un JSONB que tocan a la vez wati-webhook (send_block, el sello
-// del webhook, plantillas), campaign-run (historial) e inbox-send. Reescribirlo
+// `config` es un JSONB que tocan a la vez meta-whatsapp-webhook (send_block,
+// calidad, plantillas), campaign-run e inbox-send. Reescribirlo
 // entero desde una copia leída antes ({...acc.config, x}) borraba en silencio
 // las claves que otro había puesto en medio — así se perdía send_block y el
 // motor reintentaba todos los WhatsApp retenidos en la misma corrida (ver la
@@ -33,7 +33,7 @@ export async function patchChannelConfig(
 }
 
 /**
- * Guarda la cuenta de un proveedor que tiene UNA fila por usuario (WATI, Meta,
+ * Guarda la cuenta de un proveedor que tiene UNA fila por usuario (Meta,
  * Dripify, Apollo). Reemplaza al upsert con `onConflict: "user_id,provider"`:
  * desde que un usuario puede tener varias cuentas de LinkedIn (provider
  * 'unipile', 2026-11-25) esa pareja ya no es única para toda la tabla y

@@ -11,7 +11,7 @@
  *   1. Barra de canales (Email · WhatsApp · LinkedIn). Es el gate: sin ningún
  *      canal conectado y sin campañas se muestra el asistente de conexión.
  *      Email = la cuenta de Apollo del propio usuario (OAuth o master key);
- *      WhatsApp = WATI; LinkedIn = Dripify. Los nombres de proveedor solo
+ *      WhatsApp = Meta directo; LinkedIn = Dripify. Los nombres de proveedor solo
  *      aparecen dentro de los asistentes de conexión. La key compartida de la
  *      plataforma (APOLLO_API_KEY) NO conecta el canal: solo respalda la
  *      búsqueda y el enriquecimiento de la beta.
@@ -30,11 +30,11 @@
  *   3. Bandeja omnicanal (vista 'inbox', entrada en la barra lateral) sobre
  *      inbox_messages: TODO lo enviado y recibido
  *      por los tres canales (lo que mandó el motor, lo que salió de la cuenta
- *      de LinkedIn o de la UI de WATI y cada respuesta), agrupado por lead —
+ *      de LinkedIn o del WhatsApp Business y cada respuesta), agrupado por lead —
  *      también los contactos que no están en ninguna lista (un número que
  *      escribió, un perfil de LinkedIn que respondió en Dripify), con la
  *      opción de guardarlos en una lista. Se responde desde aquí por
- *      WhatsApp (WATI: texto en la ventana de 24 h o una plantilla aprobada si
+ *      WhatsApp (Meta: texto en la ventana de 24 h o una plantilla aprobada si
  *      se cerró) y email (Apollo) vía la edge function inbox-send. LinkedIn
  *      se redacta aquí pero se pega en LinkedIn: ni Dripify ni LinkedIn
  *      exponen envío de mensajes por API (comprobado el 2026-09-14).
@@ -66,7 +66,7 @@
 
   var FN_CHANNEL = 'channel-connect';
   var FN_INBOX = 'inbox-send';
-  var CHANNEL_SIGNUP = { wati: 'https://www.wati.io/pricing/', dripify: 'https://dripify.com/pricing/', apollo: 'https://www.apollo.io/pricing' };
+  var CHANNEL_SIGNUP = { dripify: 'https://dripify.com/pricing/', apollo: 'https://www.apollo.io/pricing' };
 
   var SVG = {
     email: '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4.5" width="15" height="11" rx="2"/><path d="M3 6.5l7 5 7-5"/></svg>',
@@ -77,8 +77,8 @@
     voice: '<svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M5 3h3l1.5 4-2 1.2a9 9 0 0 0 4.3 4.3l1.2-2 4 1.5v3a2 2 0 0 1-2 2A14 14 0 0 1 3 5a2 2 0 0 1 2-2z"/></svg>',
   };
   // Estados de plantilla de WhatsApp de los que Meta no vuelve: el motor omite
-  // el paso en vez de esperarla. Espejo de TEMPLATE_DEAD en
-  // supabase/functions/_shared/wati.ts y js/campaign-builder.js.
+  // el paso en vez de esperarla. Espejo de TEMPLATE_DEAD en el motor
+  // (supabase/functions/_shared/) y js/campaign-builder.js.
   var TEMPLATE_DEAD = /reject|error|paused|disabled|delet|archiv/i;
   var CH = {
     email:    { key: 'email',    label: 'Email',    icon: SVG.email,    desc: 'Mensajes individuales desde tu propia cuenta de email, redactados por IA con 5 capas de personalización.' },
@@ -169,11 +169,10 @@
     uid: null,
     status: undefined,         // undefined = cargando · null = error · objeto = respuesta de status
     statusError: null,
-    // Cuenta de WhatsApp con la que se envía (Meta directo si está conectada,
-    // si no WATI): channel-connect `status.whatsapp`. Todo lo de plantillas,
-    // tope y webhook trabaja sobre ella sin saber qué proveedor hay detrás.
-    wati: null,
-    watiRow: null,             // fila de WATI (aunque Meta sea la activa)
+    // Cuenta de WhatsApp con la que se envía (Meta directo):
+    // channel-connect `status.whatsapp`. Todo lo de plantillas, tope y
+    // webhook trabaja sobre ella.
+    whatsapp: null,
     metaRow: null,             // fila de Meta (aunque esté en error)
     metaSignup: null,          // {app_id, config_id, graph_version} o null si Meta no está configurado
     metaWabaId: '',            // ID de WABA escrito a mano (respaldo si Meta no informa la cuenta)
@@ -650,9 +649,9 @@
   // catálogo del tenant y cada paso de WhatsApp de cada campaña elige la suya
   // (settings.template_name). `templates.items` solo sobrevive para los pasos
   // viejos que aún apuntan a una ranura (settings.template_slot).
-  function watiCfg() { return (state.wati && state.wati.config) || {}; }
-  function templateCatalogue() { var t = watiCfg().templates; return (t && t.all) || []; }
-  function legacySlotName(slot) { var t = watiCfg().templates; var it = t && t.items && t.items[slot]; return (it && it.name) || ''; }
+  function waCfg() { return (state.whatsapp && state.whatsapp.config) || {}; }
+  function templateCatalogue() { var t = waCfg().templates; return (t && t.all) || []; }
+  function legacySlotName(slot) { var t = waCfg().templates; var it = t && t.items && t.items[slot]; return (it && it.name) || ''; }
   /** Plantilla que usa un paso de WhatsApp (por nombre o por ranura vieja), o null. */
   function stepTemplateName(a) {
     var L = flowLib();
@@ -683,23 +682,15 @@
     return { label: 'Crea tu primera plantilla', kind: 'red' };
   }
   /**
-   * ¿El webhook de WhatsApp está entregando? La API de WATI solo permite CREAR
-   * webhooks (listarlos o borrarlos responde 405) y el tenant tiene un tope,
-   * así que con el cupo lleno el registro automático siempre falla aunque la
-   * URL correcta ya esté puesta a mano. La prueba real es que WATI nos llame:
-   * wati-webhook sella last_received_at.
+   * ¿El webhook de WhatsApp está entregando? La prueba real es que Meta nos
+   * llame: meta-whatsapp-webhook sella last_received_at.
    */
-  function waProvider() { return (state.wati && state.wati.provider) || 'wati'; }
-  function waIsMeta() { return waProvider() === 'meta'; }
   function waWebhookState(cfg) {
     var wh = (cfg || {}).webhook || {};
-    var prov = waProvider();
     if (wh.last_received_at) return { ok: true, label: 'Recibiendo eventos', detail: 'Último evento de WhatsApp: ' + fmtDateTime(wh.last_received_at) + '.' };
-    if (wh.registered) return { ok: true, label: 'Registrado', detail: prov === 'meta' ? 'Tu cuenta de WhatsApp le avisa a Predictable de cada respuesta y recibo. Se confirma solo cuando llegue el primer evento.' : 'Lo registramos en tu cuenta de WhatsApp. Se confirma solo cuando llegue el primer mensaje.' };
-    if (state.inbox.some(function (m) { return m.provider === prov; })) return { ok: true, label: 'Recibiendo eventos', detail: 'Ya llegaron mensajes de WhatsApp a tu bandeja.' };
-    if (prov === 'meta') return { ok: false, meta: true, error: wh.error || '' };
-    if (wh.manual_confirmed_at) return { ok: true, pendingProof: true, label: 'Pegado a mano', detail: 'Lo marcaste como puesto el ' + fmtDateTime(wh.manual_confirmed_at) + '. Queda confirmado cuando llegue el primer mensaje.' };
-    return { ok: false, limit: !!wh.limit, error: wh.error || '', url: wh.url || '' };
+    if (wh.registered) return { ok: true, label: 'Registrado', detail: 'Tu cuenta de WhatsApp le avisa a Predictable de cada respuesta y recibo. Se confirma solo cuando llegue el primer evento.' };
+    if (state.inbox.some(function (m) { return m.provider === 'meta'; })) return { ok: true, label: 'Recibiendo eventos', detail: 'Ya llegaron mensajes de WhatsApp a tu bandeja.' };
+    return { ok: false, error: wh.error || '' };
   }
   /**
    * Alerta de calidad del número (solo Meta directo): el texto lo decide
@@ -707,14 +698,13 @@
    * config.quality.alert. Aquí solo se pinta.
    */
   function waQuality(cfg) {
-    if (!waIsMeta()) return null;
     var q = (cfg || {}).quality || {};
     return q.alert && q.alert.level ? q.alert : null;
   }
   /**
    * Bloqueo de la CUENTA de WhatsApp (config.send_block: hoy 131037, nombre
    * visible sin aprobar). Lo sella el recibo de falla y solo lo levanta un
-   * entregado/leído (_shared/wati-receipts.ts); mientras exista, campaign-run
+   * entregado/leído (lo decide el motor); mientras exista, campaign-run
    * retiene todos los WhatsApp y prueba un envío cada 6 h. Aquí solo se pinta.
    */
   function waBlock(cfg) {
@@ -734,12 +724,12 @@
   }
   function waState() {
     if (state.status === undefined) return { state: 'loading' };
-    if (!isConn(state.wati)) {
+    if (!isConn(state.whatsapp)) {
       // Meta conectado a medias (registro o suscripción fallaron): se dice qué falta.
       var m = state.metaRow;
       return m && m.status === 'error' ? { state: 'disconnected', error: m.last_error || 'La conexión con WhatsApp quedó incompleta.' } : { state: 'disconnected' };
     }
-    var cfg = state.wati.config || {};
+    var cfg = state.whatsapp.config || {};
     var tpl = templateSummary(cfg);
     var qa = waQuality(cfg);
     var alert = qa && qa.level !== 'ok' ? qa : null;
@@ -854,7 +844,7 @@
   // que ya estaba conectado.
   var guardSeen = null;
   function notifyGuardOnConnect() {
-    var now = { whatsapp: isConn(state.wati), linkedin: isConn(state.unipile) };
+    var now = { whatsapp: isConn(state.whatsapp), linkedin: isConn(state.unipile) };
     if (guardSeen && global.warmup && global.warmup.onChannelConnected) {
       Object.keys(now).forEach(function (k) { if (now[k] && !guardSeen[k]) global.warmup.onChannelConnected(k); });
     }
@@ -868,11 +858,9 @@
       var r = await edgeFetch(FN_CHANNEL, { action: 'status', payload: recheckApollo ? { recheck_apollo: true } : {} });
       if (mbxLoad) await mbxLoad;
       state.status = r || {};
-      state.watiRow = r && r.wati ? r.wati : null;
       state.metaRow = r && r.meta ? r.meta : null;
       state.metaSignup = r && r.meta_signup ? r.meta_signup : null;
-      // Respaldo para un channel-connect anterior a `whatsapp`: la de WATI.
-      state.wati = r && r.whatsapp !== undefined ? r.whatsapp : state.watiRow;
+      state.whatsapp = r && r.whatsapp !== undefined ? r.whatsapp : state.metaRow;
       state.dripify = r && r.dripify ? r.dripify : null;
       setLinkedinAccounts(r && r.unipile_accounts, r && r.unipile);
       state.liMax = (r && Number(r.linkedin_max_accounts)) || 5;
@@ -886,7 +874,7 @@
       notifyGuardOnConnect();
     } catch (e) {
       state.status = null;
-      state.wati = null; state.watiRow = null; state.metaRow = null; state.metaSignup = null; state.dripify = null; state.unipile = null; state.unipileAccounts = []; state.apollo = null;
+      state.whatsapp = null; state.metaRow = null; state.metaSignup = null; state.dripify = null; state.unipile = null; state.unipileAccounts = []; state.apollo = null;
       state.apolloOauth = false;
       state.apolloPlatform = null;
       state.statusError = errMsg(e);
@@ -1465,58 +1453,34 @@
     };
   }
 
-  // Historial de WATI (inbox-send {action:"sync_wati"}): trae a la bandeja lo
-  // escrito en la UI de WATI y los entrantes que el webhook no entregó. Al
-  // abrir la bandeja corre solo (una vez cada 5 min); el botón lo fuerza. Las
-  // filas nuevas llegan por realtime, igual que un mensaje en vivo.
-  var watiSync = { running: false, lastAt: 0 };
-  function syncWatiHistory(manual) {
-    if (!isConn(state.watiRow) || watiSync.running) return Promise.resolve();
-    if (!manual && Date.now() - watiSync.lastAt < 5 * 60 * 1000) return Promise.resolve();
-    watiSync.running = true;
-    watiSync.lastAt = Date.now();
-    return edgeFetch(FN_INBOX, { action: 'sync_wati' }).then(function (r) {
-      if (r && r.error) throw new Error(r.error);
-      if (manual) {
-        var n = (r && r.inserted) || 0;
-        toast(n ? (n === 1 ? '1 mensaje nuevo de WhatsApp.' : n + ' mensajes nuevos de WhatsApp.') : (r && r.pending ? 'Sincronización parcial: el resto sigue en segundo plano.' : 'WhatsApp ya estaba al día.'), 'success');
-      }
-      if (r && r.inserted) return loadInbox();
-    }).catch(function (e) {
-      if (manual) toast('No se pudo sincronizar con WhatsApp: ' + errMsg(e), 'error');
-      else console.warn('[campaigns] wati sync:', errMsg(e));
-    }).then(function () {
-      watiSync.running = false;
-      renderInboxQuietly();
-    });
-  }
+  var inboxSync = { running: false, lastAt: 0 };
   // «Sincronizar todo» (inbox-send {action:"sync_all"}): WhatsApp + email
   // (Apollo) + LinkedIn (Dripify) al momento, sin esperar los 15 min del
   // motor. Cada canal informa por separado; uno caído no frena los demás.
   function syncAllChannels() {
-    if (watiSync.running) return Promise.resolve();
-    watiSync.running = true;
-    watiSync.lastAt = Date.now();
+    if (inboxSync.running) return Promise.resolve();
+    inboxSync.running = true;
+    inboxSync.lastAt = Date.now();
     return edgeFetch(FN_INBOX, { action: 'sync_all' }).then(function (r) {
       if (r && r.error) throw new Error(r.error);
       var wa = (r && r.whatsapp) || {};
       var errs = (r && r.errors) || {};
       var parts = [];
-      if (isConn(state.wati)) parts.push('WhatsApp ' + (wa.error ? 'con error' : (wa.inserted || 0) + ' nuevos'));
+      if (isConn(state.whatsapp) && r && r.whatsapp) parts.push('WhatsApp ' + (wa.error ? 'con error' : (wa.inserted || 0) + ' nuevos'));
       if (isConn(state.apollo)) parts.push('Email ' + (errs.email ? 'con error' : 'revisado'));
       if (isConn(state.dripify)) parts.push('LinkedIn ' + (errs.linkedin ? 'con error' : 'revisado'));
       var failed = !!(wa.error || errs.email || errs.linkedin);
-      toast('Sincronizado: ' + parts.join(' · ') + '.', failed ? 'error' : 'success');
+      toast(parts.length ? 'Sincronizado: ' + parts.join(' · ') + '.' : 'Sincronizado.', failed ? 'error' : 'success');
       return loadInbox();
     }).catch(function (e) {
       toast('No se pudo sincronizar: ' + errMsg(e), 'error');
     }).then(function () {
-      watiSync.running = false;
+      inboxSync.running = false;
       renderInboxQuietly();
     });
   }
   /**
-   * Espejo de phoneKey() en _shared/wati.ts: WhatsApp escribe los celulares de
+   * Espejo de phoneKey() del motor (supabase/functions/_shared/): WhatsApp escribe los celulares de
    * México como 521… y los de Argentina como 549…; la lista, como 52… / 54….
    * Es el mismo contacto: sin esto la respuesta quedaba en otra conversación.
    */
@@ -1750,7 +1714,7 @@
         status: 'sending', sent_at: new Date().toISOString(),
         payload: channel === 'email' ? { source: 'inbox_reply', subject: payload.subject, reply_to: quoted ? quoteRef(quoted) : undefined }
           : (file ? { source: 'inbox_reply', type: kind, media: true, file_name: file.name, local_url: localUrl, voice: !!file.__voice } : { source: 'inbox_reply', reply_to: quoted ? quoteRef(quoted) : undefined }),
-        provider: channel === 'whatsapp' ? waProvider() : channel === 'linkedin' ? 'unipile' : undefined,
+        provider: channel === 'whatsapp' ? 'meta' : channel === 'linkedin' ? 'unipile' : undefined,
       };
       state.pendingOut.unshift(local);
       state.inbox.unshift(local);
@@ -1785,7 +1749,7 @@
     }
     dropLocal();
     var row = r && r.message;
-    // El archivo ya está en el navegador: la burbuja definitiva no lo vuelve a bajar de WATI.
+    // El archivo ya está en el navegador: la burbuja definitiva no lo vuelve a bajar de Meta.
     if (row && row.id && localUrl) mediaCache[row.id] = Promise.resolve({ url: localUrl, type: file.type || '' });
     if (row && row.id && !state.inbox.some(function (x) { return x.id === row.id; })) state.inbox.unshift(row);
     // Primer envío de un «Nuevo mensaje»: la conversación ya existe por su mensaje real
@@ -2134,7 +2098,7 @@
     if (state.view === 'campaigns' && !state.builder) { var issues = renderChannelIssues(); if (issues) root.appendChild(issues); }
     // El builder conserva su propio estado: se vuelve a colgar, no se recrea.
     if (state.view === 'channels') root.appendChild(renderChannelsView());
-    else if (state.view === 'inbox') { root.appendChild(renderInbox()); markOpenConvRead(); setTimeout(function () { syncWatiHistory(false); }, 0); }
+    else if (state.view === 'inbox') { root.appendChild(renderInbox()); markOpenConvRead(); }
     else if (state.view === 'knowledge') root.appendChild(knowledgeNode());
     else if (state.view === 'calls') root.appendChild(callsNode());
     else if (state.view === 'suppression') root.appendChild(suppressionNode());
@@ -2683,7 +2647,7 @@
   function senderDefaults() {
     var s = pdSafe().getSenderInfo ? pdSafe().getSenderInfo() : { name: '', role: '', company: '' };
     var prof = global.currentProfile || {};
-    var wa = state.wati && state.wati.config && state.wati.config.sender;
+    var wa = state.whatsapp && state.whatsapp.config && state.whatsapp.config.sender;
     return {
       name: s.name || (wa && wa.name) || prof.name || '',
       role: s.role || (wa && wa.role) || '',
@@ -2695,7 +2659,7 @@
   // cliente, verifica el número y devuelve un `code` de un solo uso (~30 s).
   // channel-connect `meta_connect` lo canjea por el token: el token nunca pasa
   // por el navegador. Solo aparece si el servidor tiene la app de Meta
-  // configurada (status.meta_signup); si no, todo sigue con WATI.
+  // configurada (status.meta_signup).
   // Sin el SDK de JavaScript de Meta (2026-10-29): el SDK ataba el código a
   // un redirect_uri interno que Meta no informa, y el canje fallaba siempre con
   // «redirect_uri is identical…». Ahora es OAuth estándar: el popup va a
@@ -2810,7 +2774,7 @@
           var probs = (res && res.problems) || [];
           if (probs.length) toast('WhatsApp quedó conectado a medias: ' + probs.join(' '), 'warn');
           else toast('WhatsApp conectado. Crea tus plantillas en la pestaña de WhatsApp para usarlas en tus campañas.', 'success');
-          return refreshStatus().then(function () { if (isConn(state.wati)) openChannelDetails('whatsapp'); });
+          return refreshStatus().then(function () { if (isConn(state.whatsapp)) openChannelDetails('whatsapp'); });
         }, function (e) { status.textContent = ''; throw e; });
       } },
     ]);
@@ -2872,7 +2836,7 @@
       var probs = (res && res.problems) || [];
       if (probs.length) toast('WhatsApp quedó conectado a medias: ' + probs.join(' '), 'warn');
       else toast('WhatsApp conectado. Crea tus plantillas en la pestaña de WhatsApp para usarlas en tus campañas.', 'success');
-      return refreshStatus().then(function () { if (isConn(state.wati)) openChannelDetails('whatsapp'); });
+      return refreshStatus().then(function () { if (isConn(state.whatsapp)) openChannelDetails('whatsapp'); });
     }).catch(function (e) {
       status.textContent = errMsg(e);
       status.className = 'pros-note-red';
@@ -2880,86 +2844,24 @@
     });
   }
 
-  function openWhatsAppWizard(startStep) {
+  function openWhatsAppWizard() {
     var api = openModal({ title: 'Conectar WhatsApp', width: 560 });
     function choice() {
       api.setTitle('Conectar WhatsApp');
       api.body.innerHTML = '';
-      if (state.metaSignup) {
-        api.body.appendChild(h('p', { text: 'Conecta tu número de WhatsApp Business directamente con Meta, en unos minutos y sin intermediarios.' }));
-        var mopts = h('div', { class: 'cmp-wz-choices' });
-        mopts.appendChild(choiceBtn('Ya uso WhatsApp Business en mi celular', 'Conecto ese mismo número y sigo usando la app.', function () { metaSignupScreen(api, true, choice); }));
-        mopts.appendChild(choiceBtn('Quiero usar un número nuevo', 'Un número que todavía no está en WhatsApp.', function () { metaSignupScreen(api, false, choice); }));
-        mopts.appendChild(choiceBtn('Ya tengo una cuenta de WATI', 'Conecto mi WhatsApp Business API de WATI con su token.', haveIt));
-        api.body.appendChild(mopts);
-        api.setActions([{ label: 'Cancelar' }]);
+      if (!state.metaSignup) {
+        api.body.appendChild(h('p', { text: 'La conexión de WhatsApp con Meta no está disponible en este momento. Vuelve a intentarlo más tarde o escríbenos si sigue sin aparecer.' }));
+        api.setActions([{ label: 'Cerrar' }]);
         return;
       }
-      api.body.appendChild(h('p', { text: 'Para enviar WhatsApp desde tus campañas necesitas una cuenta de WhatsApp Business API.' }));
-      var opts = h('div', { class: 'cmp-wz-choices' });
-      opts.appendChild(choiceBtn('Ya tengo WhatsApp Business API', 'Tengo el endpoint y el token de mi cuenta.', haveIt));
-      opts.appendChild(choiceBtn('Todavía no la tengo', 'Muéstrame cómo activarla en unos minutos.', dontHave));
-      api.body.appendChild(opts);
+      api.body.appendChild(h('p', { text: 'Conecta tu número de WhatsApp Business directamente con Meta, en unos minutos y sin intermediarios.' }));
+      var mopts = h('div', { class: 'cmp-wz-choices' });
+      mopts.appendChild(choiceBtn('Ya uso WhatsApp Business en mi celular', 'Conecto ese mismo número y sigo usando la app.', function () { metaSignupScreen(api, true, choice); }));
+      mopts.appendChild(choiceBtn('Quiero usar un número nuevo', 'Un número que todavía no está en WhatsApp.', function () { metaSignupScreen(api, false, choice); }));
+      api.body.appendChild(mopts);
       api.setActions([{ label: 'Cancelar' }]);
     }
-    function dontHave() {
-      api.setTitle('Activar WhatsApp Business API');
-      api.body.innerHTML = '';
-      var card = h('div', { class: 'cmp-wz-card' });
-      card.appendChild(h('p', { text: 'Tu WhatsApp Business API se activa con WATI (proveedor oficial de Meta). Lo pagas directamente a ellos desde 49 USD/mes + el costo por mensaje de Meta.' }));
-      card.appendChild(h('p', { text: 'Toma unos 10 minutos: crea la cuenta, conecta tu número con Facebook y vuelve aquí con tu token.' }));
-      card.appendChild(h('a', { href: CHANNEL_SIGNUP.wati, target: '_blank', rel: 'noopener', class: 'btn btn-primary btn-sm', text: 'Crear mi cuenta' }));
-      api.body.appendChild(card);
-      api.setActions([{ label: 'Atrás', onClick: choice }, { label: 'Ya la tengo, continuar', className: 'btn btn-primary', onClick: haveIt }]);
-    }
-    function haveIt() {
-      api.setTitle('Conectar WhatsApp');
-      api.body.innerHTML = '';
-      var prev = (state.watiRow && state.watiRow.config) || {};
-      var s0 = senderDefaults();
-      api.body.appendChild(pathBox('En tu panel de WhatsApp API (WATI):', ['Connector → API', 'Create API Token (permisos de contactos, plantillas y mensajes)', 'Copia el Endpoint (incluye tu tenant id) y el Token']));
-      var endpointI = h('input', { type: 'url', placeholder: 'https://live-mt-server.wati.io/123456', value: prev.endpoint || '' });
-      var tokenI = h('input', { type: 'password', placeholder: 'Token de la API', autocomplete: 'off' });
-      api.body.appendChild(h('div', { class: 'form-group' }, h('div', { class: 'pros-lbl', text: 'Endpoint' }), endpointI));
-      api.body.appendChild(h('div', { class: 'form-group' }, h('div', { class: 'pros-lbl', text: 'Token' }), tokenI));
-      var nameI = h('input', { type: 'text', placeholder: 'Tu nombre', value: s0.name || '' });
-      var roleI = h('input', { type: 'text', placeholder: 'Tu cargo (ej. CEO)', value: s0.role || '' });
-      var compI = h('input', { type: 'text', placeholder: 'Tu empresa', value: s0.company || '' });
-      var det = h('details', null, h('summary', { text: 'Quién firma' }),
-        h('div', { class: 'cmp-sender-grid' },
-          h('div', { class: 'form-group' }, h('div', { class: 'pros-lbl', text: 'Nombre' }), nameI),
-          h('div', { class: 'form-group' }, h('div', { class: 'pros-lbl', text: 'Cargo' }), roleI),
-          h('div', { class: 'form-group' }, h('div', { class: 'pros-lbl', text: 'Empresa' }), compI)));
-      if (!s0.name || !s0.role || !s0.company) det.open = true;
-      api.body.appendChild(det);
-      var preview = h('div', { class: 'pros-hint', style: 'margin-top:8px' });
-      function updPreview() {
-        var who = nameI.value.trim() + (roleI.value.trim() ? ', ' + roleI.value.trim() : '') + (compI.value.trim() ? ' de ' + compI.value.trim() : '');
-        preview.textContent = 'No creamos plantillas por ti: después de conectar creas las tuyas en la pestaña de WhatsApp y eliges una en cada paso de tus campañas. Con estos datos te sugerimos el saludo: "Hola {{name}}, te saluda ' + who + '. Qué tal todo?"';
-      }
-      [nameI, roleI, compI].forEach(function (i) { i.addEventListener('input', updPreview); });
-      updPreview();
-      api.body.appendChild(preview);
-      api.setActions([
-        { label: 'Atrás', onClick: choice },
-        { label: state.watiRow ? 'Guardar y reconectar' : 'Conectar WhatsApp', className: 'btn btn-primary', onClick: function (m) {
-          if (!endpointI.value.trim() || !tokenI.value.trim()) throw new Error('Pega el endpoint y el token.');
-          if (!nameI.value.trim()) { det.open = true; throw new Error('Escribe tu nombre: es quien firma tus mensajes.'); }
-          m.setBusy(true);
-          if (pdSafe().saveSenderInfo) pdSafe().saveSenderInfo({ name: nameI.value, role: roleI.value, company: compI.value });
-          return edgeFetch(FN_CHANNEL, {
-            action: 'connect_wati',
-            payload: { endpoint: endpointI.value.trim(), token: tokenI.value.trim(), sender: { name: nameI.value.trim(), role: roleI.value.trim(), company: compI.value.trim() } },
-          }).then(function () {
-            m.close();
-            toast(isConn(state.metaRow) ? 'WATI conectado. Tus campañas siguen saliendo por tu número conectado con Meta mientras esté conectado.' : 'WhatsApp conectado. Crea tus plantillas en la pestaña de WhatsApp para usarlas en tus campañas.', 'success');
-            return refreshStatus();
-          });
-        } },
-      ]);
-    }
-    if (startStep === 'have') haveIt();
-    else if (state.metaSignup) metaDirect(api, choice); // abre Meta en el mismo clic
+    if (state.metaSignup) metaDirect(api, choice); // abre Meta en el mismo clic
     else choice();
     return api;
   }
@@ -3123,7 +3025,7 @@
   // ── Conectar Apollo con la master API key del propio usuario ─────────────
   // El OAuth de partner depende de que Apollo apruebe la app; mientras tanto
   // (y como camino permanente para quien no lo tenga) el usuario pega su key,
-  // igual que en WATI y Dripify. Sin esto todo el mundo cae en la cuenta
+  // igual que en Dripify. Sin esto todo el mundo cae en la cuenta
   // compartida de la plataforma: sus listas de Apollo no se ven aquí y lo que
   // crea aquí no llega a su Apollo.
   function openApolloKeyWizard(startStep) {
@@ -3261,7 +3163,6 @@
           if (key === 'email') { state.apollo = null; state.emailAccounts = null; }
           if (key === 'email') notifyApolloStatus();
           toast(key === 'email' ? 'Apollo desconectado.' : CH[key].label + ' desconectado.', 'success');
-          // WhatsApp: al quitar Meta puede quedar WATI como cuenta activa.
           if (key === 'whatsapp') return refreshStatus();
           return (key === 'email' ? loadEmailAccounts() : Promise.resolve()).then(render);
         });
@@ -3275,18 +3176,18 @@
   }
   // ── WhatsApp: plantillas y webhook ───────────────────────────────────────
 
-  /** Llama a channel-connect y deja en state.wati la cuenta ya sincronizada. */
-  function watiAction(action, payload, btn) {
+  /** Llama a channel-connect y deja en state.whatsapp la cuenta ya sincronizada. */
+  function waAction(action, payload, btn) {
     var r0 = btnLoading(btn, '⏳');
     return edgeFetch(FN_CHANNEL, { action: action, payload: payload || {} }).then(function (r) {
-      state.wati = (r && (r.account || r.wati)) || state.wati;
+      state.whatsapp = (r && r.account) || state.whatsapp;
       r0();
       render();
       return r;
     }, function (e) { r0(); throw e; });
   }
 
-  /** Mismo criterio que wati.ts#normalizeTemplateName: solo para la vista previa. */
+  /** Mismo criterio que normalizeTemplateName del servidor: solo para la vista previa. */
   function normalizeTplName(raw) {
     return String(raw || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
       .toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/_+/g, '_').replace(/^_+|_+$/g, '').slice(0, 60);
@@ -3329,7 +3230,7 @@
     var body = api.body;
     body.innerHTML = '';
     watchTemplateStatus(api);
-    var cfg = watiCfg();
+    var cfg = waCfg();
     var ws = waState();
     var sender = cfg.sender || {};
     var tpls = cfg.templates || {};
@@ -3353,7 +3254,7 @@
       if (!block.released) {
         var relBtn = h('button', { type: 'button', class: 'btn btn-primary btn-sm', style: 'margin-top:6px', text: block.code === '131037' ? 'Meta ya lo aprobó: retomar envíos' : 'Ya lo resolví en Meta: retomar envíos' });
         relBtn.addEventListener('click', guarded(function () {
-          return watiAction('release_send_block', {}, relBtn).then(function () {
+          return waAction('release_send_block', {}, relBtn).then(function () {
             toast('Listo: se prueba un envío en la próxima corrida (≤ 1 min) y, si Meta lo entrega, salen los demás.', 'success');
             renderWhatsAppDetails(api);
           });
@@ -3371,7 +3272,30 @@
         }, function () {});
     }
 
-    if (waIsMeta()) renderWhatsAppQuality(body, cfg, api);
+    // Leads retenidos por 131037 sin bloqueo guardado (Meta lo contestaba en
+    // el mismo envío y antes no se sellaba): se ofrece el mismo arreglo.
+    if (!block) {
+      var orphan = h('div', { class: 'pros-note-red', style: 'display:none' });
+      body.appendChild(orphan);
+      sb().from('campaign_enrollments').select('id', { count: 'exact', head: true })
+        .eq('status', 'active').ilike('error_detail', '%(131037)%')
+        .then(function (r) {
+          if (!r || r.error || !r.count) return;
+          orphan.style.display = '';
+          orphan.appendChild(h('b', { text: r.count === 1 ? '1 lead retenido: Meta rechazó el envío por el nombre visible (131037)' : r.count + ' leads retenidos: Meta rechazó el envío por el nombre visible (131037)' }));
+          orphan.appendChild(h('div', { text: 'Si Meta ya aprobó el nombre, falta volver a registrar el número en la API de WhatsApp para que lo tome. Predictable lo hace y reintenta a los leads.' }));
+          var fix = h('button', { type: 'button', class: 'btn btn-primary btn-sm', style: 'margin-top:6px', text: 'Meta ya lo aprobó: retomar envíos' });
+          fix.addEventListener('click', guarded(function () {
+            return waAction('release_send_block', {}, fix).then(function () {
+              toast('Listo: se prueba un envío en la próxima corrida (≤ 1 min) y, si Meta lo entrega, salen los demás.', 'success');
+              renderWhatsAppDetails(api);
+            });
+          }));
+          orphan.appendChild(fix);
+        }, function () {});
+    }
+
+    renderWhatsAppQuality(body, cfg, api);
 
     body.appendChild(h('div', {
       class: 'pros-hint',
@@ -3389,7 +3313,7 @@
     var headBtns = h('div', { class: 'cmp-row', style: 'margin:0' });
     var syncBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', title: 'Trae de WhatsApp las plantillas nuevas y el estado que puso Meta a las que están en revisión', text: '↻ Sincronizar' });
     syncBtn.addEventListener('click', guarded(function () {
-      return watiAction('sync_templates', {}, syncBtn).then(function () {
+      return waAction('sync_templates', {}, syncBtn).then(function () {
         toast('Plantillas sincronizadas con WhatsApp.', 'success');
         renderWhatsAppDetails(api);
       });
@@ -3407,7 +3331,7 @@
       body.appendChild(h('div', {
         class: 'pros-hint',
         text: tpls.catalogue_error || tpls.error
-          ? 'No pudimos leer tu catálogo de plantillas: revisa el error de arriba (puede ser el token o sus permisos en WATI) y pulsa "Sincronizar" para reintentar.'
+          ? 'No pudimos leer tu catálogo de plantillas: revisa el error de arriba (puede ser la conexión con Meta o sus permisos) y pulsa "Sincronizar" para reintentar.'
           : 'No tienes plantillas todavía (o aún no las leímos). Crea la primera con "+ Nueva plantilla" o pulsa "Sincronizar" para traer las que ya tengas en WhatsApp.',
       }));
     } else {
@@ -3445,7 +3369,7 @@
       var raw = String(capIn.value).trim();
       var n = raw === '' ? null : Math.max(0, Math.floor(Number(raw)));
       if (n !== null && !isFinite(n)) { toast('Escribe un número válido.', 'error'); return null; }
-      return watiAction('set_daily_cap', { daily_cap: n }, capSave).then(function () {
+      return waAction('set_daily_cap', { daily_cap: n }, capSave).then(function () {
         toast(n === null ? 'Se usará el tope de cada campaña.' : n === 0 ? 'Sin tope diario.' : 'Tope diario: ' + n + ' WhatsApp en 24 h.', 'success');
         renderWhatsAppDetails(api);
       });
@@ -3472,56 +3396,27 @@
     var wh = waWebhookState(cfg);
     body.appendChild(h('div', { class: 'pros-lbl', style: 'margin-top:12px', text: 'Webhook de respuestas' }));
     if (wh.ok) {
-      body.appendChild(h('div', { class: 'cmp-tpl' }, h('div', { html: pill(wh.label, wh.pendingProof ? 'amber' : 'green') + '<span style="flex:1;color:var(--text2)">' + esc(wh.detail) + '</span>' })));
-    } else if (wh.meta) {
-      // Meta: la URL es de la app de Predictable; lo único que depende de la
+      body.appendChild(h('div', { class: 'cmp-tpl' }, h('div', { html: pill(wh.label, 'green') + '<span style="flex:1;color:var(--text2)">' + esc(wh.detail) + '</span>' })));
+    } else {
+      // La URL es de la app de Predictable; lo único que depende de la
       // cuenta del cliente es la suscripción, y se puede reintentar.
       var mBox = h('div', { class: 'pros-note-red' });
       mBox.appendChild(h('div', { text: '⚠ Tu cuenta de WhatsApp todavía no le avisa a Predictable de las respuestas y los recibos' + (wh.error ? ' (' + wh.error + ')' : '') + '. Sin esto las respuestas no llegan a la Bandeja ni detienen las campañas.' }));
       var subBtn = h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Reintentar' });
       subBtn.addEventListener('click', guarded(function () {
-        return watiAction('verify_webhook', {}, subBtn).then(function () {
-          var st = waWebhookState(watiCfg());
+        return waAction('verify_webhook', {}, subBtn).then(function () {
+          var st = waWebhookState(waCfg());
           toast(st.ok ? 'Listo: WhatsApp ya avisa a Predictable.' : 'Meta sigue sin aceptarlo. Vuelve a conectar WhatsApp.', st.ok ? 'success' : 'error');
           renderWhatsAppDetails(api);
         });
       }));
       mBox.appendChild(h('div', { class: 'cmp-row' }, subBtn));
       body.appendChild(mBox);
-    } else {
-      var whBox = h('div', { class: 'pros-note-red' });
-      whBox.appendChild(h('div', {
-        text: wh.limit
-          ? '⚠ Tu cuenta de WhatsApp ya llegó a su máximo de webhooks, y su API solo permite crearlos: no podemos listarlos ni borrarlos, así que tampoco podemos comprobar desde aquí si la URL de abajo ya está puesta. Si la ves en tu panel (WATI → Webhooks) con todos los eventos de mensajes, está bien: márcalo abajo y quedará confirmado solo cuando llegue el primer mensaje.'
-          : '⚠ No se pudo registrar el webhook automáticamente' + (wh.error ? ' (' + wh.error + ')' : '') + '. Agrégalo a mano en tu panel de WhatsApp API (WATI → Webhooks) con todos los eventos de mensajes:',
-      }));
-      whBox.appendChild(h('code', { text: wh.url || '' }));
-      var whRow = h('div', { class: 'cmp-row' });
-      if (wh.url) whRow.appendChild(copyBtn(wh.url));
-      var retryBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', text: 'Reintentar registro' });
-      retryBtn.addEventListener('click', guarded(function () {
-        return watiAction('verify_webhook', {}, retryBtn).then(function () {
-          var st = waWebhookState(watiCfg());
-          toast(st.ok ? 'Webhook registrado.' : 'WhatsApp sigue sin aceptarlo: pégalo a mano en su panel.', st.ok ? 'success' : 'error');
-          renderWhatsAppDetails(api);
-        });
-      }));
-      whRow.appendChild(retryBtn);
-      var okBtn = h('button', { type: 'button', class: 'btn btn-primary btn-sm', text: 'Ya lo agregué en WhatsApp' });
-      okBtn.addEventListener('click', guarded(function () {
-        return watiAction('verify_webhook', { confirmed: true }, okBtn).then(function () {
-          toast('Anotado. Se confirma solo cuando llegue el primer mensaje.', 'success');
-          renderWhatsAppDetails(api);
-        });
-      }));
-      whRow.appendChild(okBtn);
-      whBox.appendChild(whRow);
-      body.appendChild(whBox);
     }
 
     api.setActions([
-      { label: 'Reconectar', onClick: function (m) { m.close(); openWhatsAppWizard(waIsMeta() ? null : 'have'); } },
-      { label: 'Desconectar', className: 'logout-btn logout-btn-confirm', onClick: function (m) { return disconnectChannel('whatsapp', waProvider(), m); } },
+      { label: 'Reconectar', onClick: function (m) { m.close(); openWhatsAppWizard(); } },
+      { label: 'Desconectar', className: 'logout-btn logout-btn-confirm', onClick: function (m) { return disconnectChannel('whatsapp', 'meta', m); } },
       { label: 'Cerrar' },
     ]);
   }
@@ -3583,8 +3478,8 @@
     var line = h('div', { class: 'cmp-row', style: 'margin:4px 0 0;align-items:center;gap:8px' });
     var btn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm', title: 'Consulta ahora en Meta el estado del nombre visible y la calidad del número', text: '↻ Verificar con Meta' });
     btn.addEventListener('click', guarded(function () {
-      return watiAction('sync_templates', {}, btn).then(function () {
-        var c = watiCfg();
+      return waAction('sync_templates', {}, btn).then(function () {
+        var c = waCfg();
         if (c.phone_error) toast('Meta no respondió: ' + c.phone_error, 'error');
         else toast('Estado del nombre visible actualizado desde Meta.', 'success');
         renderWhatsAppDetails(api);
@@ -3624,7 +3519,7 @@
     guard.checked = cfg.quality_guard !== false;
     guard.addEventListener('change', guarded(function () {
       var want = guard.checked;
-      return watiAction('set_quality_guard', { enabled: want }).then(function () {
+      return waAction('set_quality_guard', { enabled: want }).then(function () {
         toast(want ? 'Las campañas se pausan solas si la calidad baja a roja.' : 'Protección apagada: las campañas siguen aunque la calidad baje.', 'success');
         renderWhatsAppDetails(api);
       }, function (e) { guard.checked = !want; throw e; });
@@ -3649,7 +3544,7 @@
       title: 'Borrar plantilla', danger: true, confirmLabel: 'Borrar',
       message: 'Se borra «' + t.name + '» de tu cuenta de WhatsApp. Meta no libera el nombre en 30 días: no vas a poder crear otra que se llame igual.' + extra,
       onConfirm: function () {
-        return watiAction('delete_template', { name: t.name, language: t.language || undefined }).then(function () {
+        return waAction('delete_template', { name: t.name, language: t.language || undefined }).then(function () {
           toast('Plantilla borrada.', 'success');
           if (api) renderWhatsAppDetails(api);
         });
@@ -3659,7 +3554,7 @@
 
   /**
    * Crear una plantilla propia y mandarla a revisión de Meta. La validación
-   * de verdad vive en el servidor (_shared/wati.ts#validateTemplateDraft);
+   * de verdad vive en el servidor (validateTemplateDraft);
    * aquí solo se avisa antes de gastar una revisión.
    */
   /**
@@ -3670,7 +3565,7 @@
    * los botones, por eso la respuesta rápida lleva el nombre ya escrito.
    */
   function suggestedTemplate() {
-    var sender = watiCfg().sender || {};
+    var sender = waCfg().sender || {};
     var me = String(sender.name || '').trim();
     var role = String(sender.role || '').trim();
     var company = String(sender.company || '').trim();
@@ -3768,7 +3663,7 @@
     b.appendChild(h('div', { class: 'pros-lbl', style: 'margin-top:10px', text: 'Botones de respuesta rápida' }));
     var btnRow = h('div', { class: 'cmp-sender-grid' });
     // Todos los botones son opcionales (para plantillas de seguimiento basta
-    // dejarlos vacíos). Si escribes "Darse de baja", wati-webhook lo trata como baja.
+    // dejarlos vacíos). Si escribes "Darse de baja", el webhook de WhatsApp lo trata como baja.
     var btnInputs = [0, 1, 2].map(function (i) {
       var inp = h('input', { type: 'text', maxlength: '25', placeholder: ['Todo bien, y tú?', 'Cuéntame más (opcional)', 'Darse de baja (opcional)'][i] });
       if (i === 0) inp.value = sug.reply;
@@ -3807,7 +3702,7 @@
     m.setActions([
       { label: 'Cancelar' },
       { label: 'Enviar a revisión', className: 'btn btn-primary', onClick: function (modal, btn) {
-        return watiAction('create_template', {
+        return waAction('create_template', {
           name: nameI.value,
           body: bodyI.value,
           category: catS.value,
@@ -4078,7 +3973,7 @@
       listId: listId || null,
       lists: state.lists,
       campaigns: state.campaigns,
-      wati: state.wati,
+      whatsapp: state.whatsapp,
       dripify: state.dripify,
       linkedinNative: function () { return isConn(state.unipile); },
       // Cuentas de LinkedIn conectadas: con más de una, la campaña elige con cuáles sale.
@@ -5223,8 +5118,8 @@
       var pushOn = pushSt === 'on';
       tools.appendChild(pillBtn('inbox-push', 'phone', pushOn ? 'Avisos activos' : 'Avisos en el teléfono', { title: pushOn ? 'Te llega una notificación a este dispositivo cuando te escribe un lead.' : 'Recibe una notificación en tu iPhone (o en este navegador) cuando te escribe un lead.', on: pushOn }));
     }
-    if (isConn(state.wati) || isConn(state.apollo) || isConn(state.dripify)) {
-      tools.appendChild(pillBtn('inbox-sync-wati', 'sync', watiSync.running ? 'Sincronizando…' : 'Sincronizar todo', { title: 'Trae ahora mismo los mensajes de WhatsApp, email y LinkedIn que no hayan llegado, sin esperar la revisión automática', busy: watiSync.running }));
+    if (isConn(state.whatsapp) || isConn(state.apollo) || isConn(state.dripify)) {
+      tools.appendChild(pillBtn('inbox-sync-all', 'sync', inboxSync.running ? 'Sincronizando…' : 'Sincronizar todo', { title: 'Trae ahora mismo los mensajes de WhatsApp, email y LinkedIn que no hayan llegado, sin esperar la revisión automática', busy: inboxSync.running }));
     }
     if (tools.childNodes.length) countRow.appendChild(tools);
     left.appendChild(countRow);
@@ -5275,9 +5170,8 @@
   // (emoji + reacts_to = wamid del mensaje). No se pinta como globo: va pegada
   // al mensaje que reacciona. Emoji vacío = reacción quitada. Con WhatsApp
   // directo con Meta (2026-10-17) la bandeja también ENVÍA reacciones
-  // (inbox-send {action:"react"}); con WATI solo se muestran: su API no las
-  // permite (rechaza type "reaction", 2026-10-01). Ver docs/OMNICANAL.md.
-  // Espejo del set rápido de wati.REACTION_EMOJIS.
+  // (inbox-send {action:"react"}). Ver docs/OMNICANAL.md.
+  // Espejo del set rápido REACTION_EMOJIS del servidor.
   var REACTION_EMOJIS = ['👍', '❤️', '😂', '😮', '😢', '🙏'];
   /** ¿Se le puede reaccionar desde aquí? Espejo de whatsapp.reactableWamid (solo Meta, mensaje real con WAMID). */
   function canReactTo(msg) {
@@ -5379,7 +5273,6 @@
       if (loc) parts.push(flowLib().nodeTitle(loc.node));
     }
     if (pl.source === 'inbox_reply') parts.push('respuesta desde la bandeja' + (pl.template_name ? ' · plantilla ' + pl.template_name : ''));
-    else if (pl.source === 'wati_ui') parts.push('desde WATI');
     else if (pl.content_kind && String(pl.content_kind).indexOf('template') === 0) parts.push('plantilla de WhatsApp');
     return parts.join(' · ');
   }
@@ -5388,18 +5281,18 @@
     return safeUrl(m ? m.linkedin_url : ((conv.lead && conv.lead.linkedin_url) || (conv.channel === 'linkedin' ? conv.contact_ref : '')));
   }
   // Fotos, videos, stickers, audios y documentos que el lead mandó por
-  // WhatsApp: el archivo vive en WATI y lo baja inbox-send {action:"media"}
+  // WhatsApp: el archivo vive en Meta y lo baja inbox-send {action:"media"}
   // con la credencial de la cuenta. Se pide al pintar la burbuja y el blob se
   // guarda por id para que re-pintar la bandeja no lo vuelva a descargar.
   var MEDIA_TYPES = ['image', 'video', 'sticker', 'audio', 'voice', 'document'];
   var MEDIA_LABELS = ['📷 Foto', '🎬 Video', '🎤 Audio', '📄 Documento', 'Sticker'];
   var FILE_LABEL = { image: '📷 Foto', video: '🎬 Video', audio: '🎤 Audio', document: '📄 Documento' };
   var mediaCache = {}; // id → Promise<{ url, type }>
-  // Entrantes y salientes: lo que mandaste desde WATI o desde aquí también se ve.
+  // Entrantes y salientes: lo que mandaste desde la app de WhatsApp Business o desde aquí también se ve.
   function isMediaMsg(msg) {
     var pl = msg.payload || {};
     if (isLinkedinNativeMsg(msg)) return MEDIA_TYPES.indexOf(String(pl.type || '')) !== -1 || (!msg.body && msg.direction === 'in');
-    return chanKey(msg.channel) === 'whatsapp' && (msg.provider === 'wati' || msg.provider === 'meta') && MEDIA_TYPES.indexOf(String(pl.type || '')) !== -1;
+    return chanKey(msg.channel) === 'whatsapp' && MEDIA_TYPES.indexOf(String(pl.type || '')) !== -1;
   }
   // LinkedIn desde la cuenta propia (Unipile): también trae y manda archivos.
   // Un entrante viejo sin texto puede ser una foto que el aviso no guardó:
@@ -5411,7 +5304,7 @@
     return channel === 'whatsapp' || (channel === 'linkedin' && isConn(state.unipile));
   }
   // Adjuntos desde la bandeja. Mismo criterio que mediaKindForMime en
-  // _shared/wati.ts: Meta solo acepta JPEG y PNG como foto.
+  // el servidor: Meta solo acepta JPEG y PNG como foto.
   var FILE_ACCEPT = 'image/jpeg,image/png,video/mp4,video/3gpp,audio/*,application/pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip';
   var FILE_MAX = 16 * 1024 * 1024;
   var IMAGE_MAX = 5 * 1024 * 1024;
@@ -5746,8 +5639,7 @@
 
   /**
    * Globo + sus reacciones (chips debajo). Con Meta directo se puede
-   * reaccionar («🙂 Reaccionar»); con WATI solo se muestran (ver el comentario
-   * de "Reacciones de WhatsApp").
+   * reaccionar («🙂 Reaccionar»; ver el comentario de "Reacciones de WhatsApp").
    */
   function messageWithReactions(msg, bubble, slot, conv) {
     var wrap = h('div', { class: 'cmp-rmsg ' + (msg.direction === 'in' ? 'in' : 'out') });
@@ -5840,7 +5732,7 @@
         any = true;
         trow.appendChild(h('button', { type: 'button', class: 'btn btn-ghost btn-sm', 'data-action': 'reply-template', 'data-key': conv.key, 'data-template': t.name, title: t.body || '', text: t.name }));
       });
-      if (!any) trow.appendChild(h('span', { class: 'pros-hint', text: isConn(state.wati) ? 'No tienes plantillas aprobadas todavía: créalas en Campañas → WhatsApp.' : 'Conecta WhatsApp para enviar una plantilla.' }));
+      if (!any) trow.appendChild(h('span', { class: 'pros-hint', text: isConn(state.whatsapp) ? 'No tienes plantillas aprobadas todavía: créalas en Campañas → WhatsApp.' : 'Conecta WhatsApp para enviar una plantilla.' }));
       box.appendChild(trow);
       return box;
     }
@@ -6209,7 +6101,7 @@
       state.convKey = key;
       return render(); // render() marca leída la conversación abierta
     }
-    if (action === 'inbox-sync-wati') {
+    if (action === 'inbox-sync-all') {
       btn.disabled = true;
       btn.classList.add('is-busy');
       var pl = btn.querySelector('[data-role="pill-label"]');

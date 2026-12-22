@@ -30,7 +30,7 @@
  * cubierto por `suppression.test.ts`.
  */
 
-import { digits, phoneKey } from "./wati.ts";
+import { digits, phoneKey } from "./whatsapp-policy.ts";
 import { linkedinSlug } from "./dripify.ts";
 
 // deno-lint-ignore no-explicit-any

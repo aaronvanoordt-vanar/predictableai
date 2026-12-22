@@ -1,7 +1,6 @@
 // Tarjeta de contacto que el lead comparte por WhatsApp («te paso a mi
-// compañero»): Meta la manda en `contacts[]` (name + phones) y WATI en `data`
-// como vCard, JSON o texto. Se lee de forma tolerante porque WATI no documenta
-// la forma exacta. Nunca inventa: sin nombre ni número devuelve "👤 Contacto".
+// compañero»): Meta la manda en `contacts[]` (name + phones). Nunca inventa:
+// sin nombre ni número devuelve "👤 Contacto".
 // deno test: shared-contact.test.ts
 
 type Json = Record<string, any>;
@@ -31,40 +30,15 @@ function fromObject(c: Json): SharedContact | null {
   return name || phones.length ? { name, phones } : null;
 }
 
-function fromVcard(text: string): SharedContact[] {
-  const out: SharedContact[] = [];
-  for (const card of text.split(/BEGIN:VCARD/i).slice(1)) {
-    const fn = /^FN[^:\n]*:(.+)$/im.exec(card)?.[1]?.trim() ?? "";
-    const n = /^N[^:\n]*:(.+)$/im.exec(card)?.[1]?.split(";").map((x) => x.trim()).filter(Boolean).reverse().join(" ") ?? "";
-    const waid = [...card.matchAll(/waid=(\d+)/gi)].map((m) => m[1]);
-    const tel = [...card.matchAll(/^[^\n]*TEL[^:\n]*:(.+)$/gim)].map((m) => m[1]);
-    const phones = [...new Set([...waid, ...tel].map(phoneOf).filter(Boolean))];
-    const name = fn || n;
-    if (name || phones.length) out.push({ name, phones });
-  }
-  return out;
-}
-
-/** Contactos compartidos de un mensaje de Meta (`contacts[]`) o de WATI (`data`/`contacts`/`text`). */
+/** Contactos compartidos de un mensaje de Meta (`contacts[]`). */
 export function parseSharedContacts(...sources: unknown[]): SharedContact[] {
   const out: SharedContact[] = [];
-  const visit = (v: unknown, depth = 0): void => {
-    if (v == null || depth > 3) return;
-    if (Array.isArray(v)) { for (const x of v) visit(x, depth + 1); return; }
-    if (typeof v === "string") {
-      const s = v.trim();
-      if (/BEGIN:VCARD/i.test(s)) { out.push(...fromVcard(s)); return; }
-      if (s.startsWith("{") || s.startsWith("[")) { try { visit(JSON.parse(s), depth + 1); } catch { /* texto */ } }
-      return;
+  for (const src of sources) {
+    for (const c of Array.isArray(src) ? src : []) {
+      const parsed = fromObject(c as Json);
+      if (parsed) out.push(parsed);
     }
-    if (typeof v === "object") {
-      const o = v as Json;
-      for (const k of ["contacts", "vcard", "vcards", "data", "contact"]) if (o[k] != null) { visit(o[k], depth + 1); return; }
-      const c = fromObject(o);
-      if (c) out.push(c);
-    }
-  };
-  for (const s of sources) visit(s);
+  }
   const seen = new Set<string>();
   return out.filter((c) => { const k = `${c.name}|${c.phones.join(",")}`; if (seen.has(k)) return false; seen.add(k); return true; });
 }

@@ -17,7 +17,7 @@
  * Sin dependencias de red: cubierto por contact-rules.test.ts.
  */
 
-import { digits } from "./wati.ts";
+import { digits } from "./whatsapp-policy.ts";
 
 // deno-lint-ignore no-explicit-any
 type Json = any;

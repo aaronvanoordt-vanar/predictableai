@@ -1,21 +1,20 @@
 /**
  * channel-connect — Supabase Edge Function
  *
- * Conecta y administra las cuentas de canal del usuario (WATI para WhatsApp,
- * Dripify para LinkedIn, Apollo por OAuth para Email). Auth: Bearer <user JWT>,
+ * Conecta y administra las cuentas de canal del usuario (Meta para WhatsApp,
+ * Dripify o Unipile para LinkedIn, Apollo por OAuth para Email). Auth: Bearer <user JWT>,
  * validado con auth.getUser() — el verify_jwt de la plataforma también
  * aceptaría la anon key pública.
  *
  * POST body: { "action": "<name>", "payload": { ... } }
  *
  * Acciones:
- *  • status            {}  → { wati, meta, whatsapp, dripify, apollo: account|null,
+ *  • status            {}  → { meta, whatsapp, dripify, apollo: account|null,
  *                              apollo_oauth_available: boolean,
  *                              meta_signup: {app_id, config_id, graph_version}|null }
- *      `whatsapp` = la cuenta con la que se envía (Meta si está conectada, si
- *      no WATI: _shared/whatsapp.ts#pickWhatsAppAccount). `meta_signup` solo
- *      existe con META_APP_ID + META_APP_SECRET + META_ES_CONFIG_ID puestos:
- *      sin ellos la opción de Meta no aparece y todo sigue como antes.
+ *      `whatsapp` = la cuenta de Meta conectada con la que se envía
+ *      (_shared/whatsapp.ts#pickWhatsAppAccount). `meta_signup` solo existe
+ *      con META_APP_ID + META_APP_SECRET + META_ES_CONFIG_ID puestos.
  *  • meta_connect      {code, waba_id, phone_number_id?, business_id?, mode:
  *      "coexistence"|"new", sender?} → {account}
  *      Embedded Signup v4 (2026-10-17). Canjea el código del popup por el
@@ -28,9 +27,15 @@
  *  • set_quality_guard {enabled} → pausar (o no) las campañas si Meta pone la
  *      calidad del número en rojo (config.quality_guard; por defecto sí).
  *  • release_send_block → «Meta ya aprobó el nombre visible»: suelta el
- *      bloqueo 131037 (con Meta directo solo si Meta lo confirma).
- *  sync_templates, create_template, delete_template, set_daily_cap y
- *  verify_webhook actúan sobre la cuenta de WhatsApp activa (Meta o WATI).
+ *      bloqueo 131037 y vuelve a registrar el número (solo si Meta confirma
+ *      el nombre aprobado).
+ *  • sync_templates    {}  → relee de Meta el catálogo y el número.
+ *  • create_template   {name, body, category?, language?, quick_replies?,
+ *      footer?, examples?} → valida el borrador, comprueba que el nombre esté
+ *      libre y lo manda a revisión de Meta.
+ *  • delete_template   {name, language?} → borra en Meta (no libera el nombre).
+ *  • verify_webhook    {} → vuelve a suscribir la app al WABA.
+ *  • set_daily_cap     {daily_cap} → tope diario de WhatsApp.
  *  • apollo_auth_url   {redirect_uri} → {url}
  *      URL de consentimiento de Apollo (opción B: cada cliente conecta SU
  *      Apollo). `state` = base64url({uid, nonce, exp}) + "." + HMAC-SHA256.
@@ -41,28 +46,6 @@
  *      por tokens, lee /users/api_profile y /email_accounts con el token del
  *      usuario y guarda la fila (secret = JSON de tokens; config = email,
  *      nombre, apollo_user_id, email_accounts, connected_at).
- *  • connect_wati      {endpoint, token, channel?, sender:{name, role, company}}
- *      1. Valida el token listando los canales del tenant.
- *      2. Guarda la fila en channel_accounts (service role: el cliente no
- *         tiene INSERT/UPDATE sobre esa tabla).
- *      3. Lee el catálogo de plantillas del tenant. NO crea plantillas: no
- *         hay ranuras fijas de saludo (2026-10-02). El usuario crea las que
- *         quiera (create_template) y elige una en cada paso de WhatsApp de
- *         cada campaña. La firma (sender) solo sirve para sugerir el texto.
- *      4. Registra el webhook de WATI apuntando a wati-webhook?key=<secreto>.
- *         Si la API no lo acepta, deja la URL en config.webhook para que el
- *         usuario lo agregue a mano en WATI → Webhooks.
- *  • sync_templates    {}  → relee de WATI el CATÁLOGO COMPLETO del tenant
- *                            (config.templates.all, con el estado que puso
- *                            Meta), los números (de ahí sale el WABA id que
- *                            exige el borrado) y el webhook. No recrea nada.
- *  • create_template   {name, body, category?, language?, quick_replies?,
- *      footer?, examples?} → valida el borrador, comprueba que el nombre esté
- *      libre y lo manda a revisión de Meta. Devuelve la cuenta sincronizada.
- *  • delete_template   {name, language?} → DELETE en WATI (necesita el WABA id).
- *      Meta NO libera el nombre: una borrada no se puede recrear igual.
- *  • verify_webhook    {confirmed?} → reintenta el registro y devuelve el
- *      estado. Con `confirmed: true` marca "lo pegué a mano en WATI".
  *  • connect_dripify   {api_key}  → valida contra /v1/open-api/campaigns, guarda la
  *      key y la lista de campañas, y deja en config.webhook la URL de
  *      dripify-webhook?key=<secreto> que el usuario pega en cada campaña de
@@ -80,16 +63,17 @@
  *  • linkedin_refresh  {} → relee el estado de la cuenta en Unipile.
  *  • linkedin_limits   {invites_per_day?, invites_per_week?, messages_per_day?}
  *      Topes de la cuenta (solo hacia abajo de 20 / 100 / 50).
- *  • disconnect        {provider}   (wati | dripify | apollo | unipile)
+ *  • disconnect        {provider}   (meta | dripify | apollo | unipile)
  *
  * Secretos: SUPABASE_* de la plataforma; para Email por OAuth,
  * APOLLO_OAUTH_CLIENT_ID + APOLLO_OAUTH_CLIENT_SECRET (app de partner de
  * Apollo con redirect https://predictableai.vanarsi.com/apollo-callback.html).
- * WATI y Dripify no necesitan secretos: cada usuario pega su token / API key.
+ * WhatsApp: META_APP_ID, META_APP_SECRET, META_ES_CONFIG_ID. Dripify no
+ * necesita secretos: cada usuario pega su API key.
  */
 
 import { createClient, SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2.117.1";
-import * as wati from "../_shared/wati.ts";
+import * as waPolicy from "../_shared/whatsapp-policy.ts";
 import * as meta from "../_shared/meta-whatsapp.ts";
 import * as whatsapp from "../_shared/whatsapp.ts";
 import * as dripify from "../_shared/dripify.ts";
@@ -239,127 +223,7 @@ function publicRow(row: Json | null) {
   };
 }
 
-// ── Firma ───────────────────────────────────────────────────────────────────
-
-// Quién escribe: la UI la usa para sugerir la primera plantilla ("Hola
-// {{name}}, te saluda <nombre>, <cargo> de <empresa>…"). Predictable ya NO crea
-// plantillas por su cuenta (2026-10-02): no hay ranuras fijas "Saludo 1 /
-// Recordatorio / Último intento"; el usuario crea las que quiera y elige una
-// en cada paso de WhatsApp de cada campaña.
-interface Sender { name: string; role: string; company: string; }
-
-// ── Catálogo de plantillas, webhook y borrado ───────────────────────────────
-
-/**
- * La API de WATI SOLO permite crear webhooks: no hay GET para listarlos ni
- * DELETE para reemplazarlos (405, comprobado el 2026-09-14), y el tenant tiene
- * un tope. Por eso el estado se resuelve así, en orden:
- *
- *   1. WATI ya nos llamó con esta URL (`last_received_at`, que sella
- *      wati-webhook) → funciona, no se toca nada.
- *   2. Lo registramos nosotros y sigue siendo la misma URL → registrado. No se
- *      reintenta: un POST de más solo choca contra el tope y dejaría la fila
- *      en "sin registrar", encendiendo una alarma falsa.
- *   3. Si no, se intenta el POST. Si WATI contesta que llegó al tope, se marca
- *      `limit` y la UI le pide al usuario que la pegue en WATI → Webhooks:
- *      no hay forma programática de saber qué URL ocupa el cupo ni de liberarlo.
- */
-async function ensureWebhook(
-  creds: wati.WatiCreds,
-  prevWebhook: Json,
-  url: string,
-  channel?: string,
-): Promise<Json> {
-  const prev = prevWebhook && prevWebhook.url === url ? prevWebhook : null;
-  if (prev?.last_received_at) {
-    return { ...prev, url, registered: true, verified_by: "callback", error: null, limit: false };
-  }
-  if (prev?.registered) return { ...prev, url };
-  try {
-    const r = await wati.createWebhook(creds, url, channel || undefined);
-    return { url, registered: true, id: r.id, registered_at: new Date().toISOString(), error: null, limit: false };
-  } catch (e) {
-    return {
-      ...(prev ?? {}),
-      url,
-      registered: false,
-      manual: true,
-      limit: wati.isWebhookLimitError(e),
-      error: wati.humanError(e),
-      checked_at: new Date().toISOString(),
-    };
-  }
-}
-
-function webhookUrlFor(secret: string): string {
-  return `${Deno.env.get("SUPABASE_URL")}/functions/v1/wati-webhook?key=${secret}`;
-}
-
-/**
- * Guarda en la fila el catálogo COMPLETO del tenant, los números y el estado
- * del webhook: la mitad "de WATI hacia aquí" de la sincronización. La UI
- * muestra el estado que puso Meta en TODAS las plantillas del usuario y las
- * campañas eligen de ese catálogo. Escribe con patchChannelConfig: reescribir
- * el JSONB entero desde una copia vieja borraba send_block.
- */
-async function saveWatiSync(db: SupabaseClient, acc: Json): Promise<Json> {
-  const creds: wati.WatiCreds = { endpoint: acc.config?.endpoint, token: acc.secret };
-  const set: Json = {};
-  const prevT: Json = acc.config?.templates ?? {};
-
-  // Los números traen el wabaId, sin el cual no se puede borrar una plantilla.
-  try {
-    const phones = await wati.listPhoneNumbers(creds);
-    if (phones.length) {
-      set.phone_numbers = phones.map((p) => ({ phone: p.phone, waba_id: p.wabaId, enabled: p.enabled }));
-    }
-  } catch (e) {
-    console.warn("[channel-connect] phoneNumbers:", wati.humanError(e));
-  }
-
-  // Catálogo completo del tenant. Si WATI no deja leerlo, el error queda
-  // guardado y visible (antes se tragaba con un console.warn).
-  let catalogue: wati.WatiTemplate[] | null = null;
-  let catalogueError: string | null = null;
-  try { catalogue = await wati.listTemplates(creds); }
-  catch (e) { catalogueError = wati.humanError(e); console.warn("[channel-connect] catálogo:", catalogueError); }
-
-  // `items` (las tres ranuras viejas) se conserva tal cual: el motor la usa
-  // para los pasos que aún no tienen plantilla elegida.
-  set.templates = {
-    ...prevT,
-    all: catalogue ? catalogue.map(wati.trimTemplate) : (prevT.all ?? []),
-    catalogue_error: catalogueError,
-    error: null,
-    synced_at: new Date().toISOString(),
-  };
-  set.webhook = await ensureWebhook(creds, acc.config?.webhook, webhookUrlFor(acc.webhook_secret), acc.config?.channel);
-
-  await patchChannelConfig(db, acc.id, set);
-  const { data: row, error: upErr } = await db
-    .from("channel_accounts")
-    .update({ status: "connected", last_error: null })
-    .eq("id", acc.id)
-    .select("*")
-    .single();
-  if (upErr) throw new Error(upErr.message);
-  return row;
-}
-
-/** WABA id del número conectado: lo exige el borrado de plantillas. */
-async function wabaIdFor(db: SupabaseClient, acc: Json): Promise<string> {
-  const fromCfg = (acc.config?.phone_numbers ?? []).map((p: Json) => String(p.waba_id ?? "")).find(Boolean);
-  if (fromCfg) return fromCfg;
-  const creds: wati.WatiCreds = { endpoint: acc.config?.endpoint, token: acc.secret };
-  const phones = await wati.listPhoneNumbers(creds);
-  const waba = phones.map((p) => p.wabaId).find(Boolean) ?? "";
-  if (waba) {
-    const cfg = { ...acc.config, phone_numbers: phones.map((p) => ({ phone: p.phone, waba_id: p.wabaId, enabled: p.enabled })) };
-    await db.from("channel_accounts").update({ config: cfg }).eq("id", acc.id);
-    acc.config = cfg;
-  }
-  return waba;
-}
+// ── Plantillas ──────────────────────────────────────────────────────────────
 
 /** Valor de ejemplo que Meta pide por variable para poder revisar la plantilla. */
 const EXAMPLE_DEFAULTS: Record<string, string> = {
@@ -388,7 +252,7 @@ function exampleParamsFor(variables: string[], given: Json): Record<string, stri
 
 // ── WhatsApp directo con Meta (Embedded Signup v4) ──────────────────────────
 
-/** Cuenta de WhatsApp con la que se envía (Meta si está conectada, si no WATI). */
+/** Cuenta de WhatsApp (Meta) con la que se envía. */
 async function loadActiveWhatsApp(db: SupabaseClient, userId: string): Promise<Json | null> {
   return await whatsapp.loadWhatsAppAccount(db, userId);
 }
@@ -584,8 +448,8 @@ async function metaTemplateAction(db: SupabaseClient, acc: Json, action: string,
     return json({ account: await reload() }, 200, cors);
   }
   if (action === "create_template") {
-    let draft: wati.TemplateDraft;
-    try { draft = wati.validateTemplateDraft(payload); } catch (e) { return json({ error: whatsapp.humanError(e) }, 400, cors); }
+    let draft: waPolicy.TemplateDraft;
+    try { draft = waPolicy.validateTemplateDraft(payload); } catch (e) { return json({ error: whatsapp.humanError(e) }, 400, cors); }
     let existing: meta.TemplateRow[] = [];
     try { existing = await meta.listTemplates(creds.token, creds.wabaId); } catch (e) { return json({ error: meta.humanError(e) }, 400, cors); }
     const clash = existing.find((t) => t.name === draft.name);
@@ -664,16 +528,15 @@ Deno.serve(async (req) => {
 
   try {
     if (action === "status") {
-      const [w, m, d, a, li, apolloPlatform] = await Promise.all([
-        loadAccount("wati"), loadAccount("meta"), loadAccount("dripify"), loadAccount("apollo"), linkedinRows(),
+      const [m, d, a, li, apolloPlatform] = await Promise.all([
+        loadAccount("meta"), loadAccount("dripify"), loadAccount("apollo"), linkedinRows(),
         // Los «datos integrados» de Buscar y el enriquecimiento usan esta key
         // cuando el usuario no conectó su Apollo: la UI avisa si no sirve.
         apollo.platformApolloHealth(payload?.recheck_apollo === true),
       ]);
       return json({
-        wati: publicRow(w),
         meta: publicRow(m),
-        whatsapp: publicRow(whatsapp.pickWhatsAppAccount([w, m])),
+        whatsapp: publicRow(whatsapp.pickWhatsAppAccount([m])),
         dripify: publicRow(d),
         apollo: publicRow(a),
         // `unipile` = la cuenta principal (compatibilidad); `unipile_accounts` = todas.
@@ -830,11 +693,11 @@ Deno.serve(async (req) => {
       return json({ account: publicRow(row) }, 200, cors);
     }
 
-    // Plantillas, tope y webhook de una cuenta de Meta: mismas acciones que
-    // WATI, contra la Graph API.
+    // Plantillas y webhook de la cuenta de Meta, contra la Graph API.
     if (["sync_templates", "create_template", "delete_template", "verify_webhook"].includes(action)) {
       const active = await loadActiveWhatsApp(db, user.id);
-      if (active?.provider === "meta") return await metaTemplateAction(db, active, action, payload, cors);
+      if (!active) return json({ error: "whatsapp_not_connected" }, 428, cors);
+      return await metaTemplateAction(db, active, action, payload, cors);
     }
 
     if (action === "apollo_auth_url") {
@@ -906,7 +769,7 @@ Deno.serve(async (req) => {
     }
 
     // Master API key propia, el camino que NO depende de que Apollo apruebe la
-    // app de partner (mismo patrón que WATI/Dripify: el usuario pega su token).
+    // app de partner (mismo patrón que Dripify: el usuario pega su token).
     // Sin esto todo el mundo cae en APOLLO_API_KEY, que es OTRA cuenta de
     // Apollo: las listas del usuario no se ven y lo que crea aquí no llega allá.
     if (action === "apollo_connect_key") {
@@ -958,157 +821,6 @@ Deno.serve(async (req) => {
       return json({ apollo: publicRow(row), account: publicRow(row) }, 200, cors);
     }
 
-    if (action === "connect_wati") {
-      const endpoint = wati.normalizeEndpoint(payload.endpoint);
-      // WATI muestra el token como "Bearer eyJ…" en su página API Docs: si el
-      // usuario lo pega tal cual, se quita el prefijo para no duplicarlo.
-      const tokenIn = clean(payload.token, 4000).replace(/^bearer\s+/i, "");
-      if (!tokenIn) return json({ error: "Pega el token de la API de WATI." }, 400, cors);
-      const sender: Sender = {
-        name: clean(payload.sender?.name, 80),
-        role: clean(payload.sender?.role, 80),
-        company: clean(payload.sender?.company, 80),
-      };
-      if (!sender.name || !sender.company) {
-        return json({ error: "Escribe tu nombre y tu empresa: los usamos para sugerirte el texto de tus plantillas." }, 400, cors);
-      }
-      const creds: wati.WatiCreds = { endpoint, token: tokenIn };
-
-      // 1. Validación real contra WATI.
-      let channels: wati.WatiChannel[] = [];
-      try {
-        channels = await wati.listChannels(creds);
-      } catch (e) {
-        return json({ error: wati.humanError(e) }, 400, cors);
-      }
-      // El "canal" utilizable en la API es el NÚMERO (51913242679), no el
-      // nombre "Default" que devuelve /channels en tenants de un solo número.
-      let phones: wati.WatiPhoneNumber[] = [];
-      try { phones = await wati.listPhoneNumbers(creds); } catch (e) { console.warn("[channel-connect] phoneNumbers:", wati.humanError(e)); }
-      const requested = wati.digits(clean(payload.channel, 80));
-      const enabled = phones.filter((p) => p.enabled);
-      const channel = (requested && enabled.some((p) => p.phone === requested) ? requested : "") || enabled[0]?.phone || phones[0]?.phone || "";
-
-      // 2. Guardar la cuenta (reutiliza el secreto del webhook al reconectar,
-      //    así la URL ya registrada en WATI sigue siendo válida).
-      const prev = await loadAccount("wati");
-      const webhookSecret = prev?.webhook_secret || randomSecret();
-      const webhookUrl = `${Deno.env.get("SUPABASE_URL")}/functions/v1/wati-webhook?key=${webhookSecret}`;
-
-      // 3. Catálogo completo del tenant. Predictable no crea plantillas por su
-      //    cuenta (2026-10-02): el usuario crea las suyas desde la pestaña de
-      //    WhatsApp y elige una en cada paso de cada campaña. Si WATI no deja
-      //    leerlo, el error queda guardado.
-      let catalogue: wati.WatiTemplate[] | null = null;
-      let catalogueError: string | null = null;
-      try { catalogue = await wati.listTemplates(creds); }
-      catch (e) { catalogueError = wati.humanError(e); console.warn("[channel-connect] catálogo:", catalogueError); }
-      const prevT: Json = prev?.config?.templates ?? {};
-      const templates: Json = {
-        ...(prevT.items ? { items: prevT.items } : {}),
-        all: catalogue ? catalogue.map(wati.trimTemplate) : (prevT.all ?? []),
-        catalogue_error: catalogueError,
-        error: null,
-        synced_at: new Date().toISOString(),
-      };
-
-      // 4. Webhook (mejor esfuerzo: la API de WATI solo permite crearlos).
-      const webhook = await ensureWebhook(creds, prev?.config?.webhook, webhookUrl, channel);
-
-      const config = {
-        endpoint,
-        channel,
-        channels: channels.map((c) => ({ id: c.id, name: c.name })),
-        phone_numbers: phones.map((p) => ({ phone: p.phone, waba_id: p.wabaId, enabled: p.enabled })),
-        sender,
-        templates,
-        webhook,
-        connected_at: new Date().toISOString(),
-      };
-      const { data: row, error } = await saveSingleAccount(db, user.id, "wati", {
-          config,
-          secret: tokenIn,
-          webhook_secret: webhookSecret,
-          status: "connected",
-          last_error: null,
-        });
-      if (error) throw new Error("No se pudo guardar la cuenta: " + error.message);
-      return json({ account: publicRow(row) }, 200, cors);
-    }
-
-    // Relee desde WATI el catálogo (estados de Meta), los números y el webhook.
-    // Ya no recrea nada: una plantilla borrada o rechazada se reemplaza
-    // creando otra y eligiéndola en los pasos de las campañas que la usaban.
-    if (action === "sync_templates") {
-      const acc = await loadAccount("wati");
-      if (!acc) return json({ error: "wati_not_connected" }, 428, cors);
-      const row = await saveWatiSync(db, acc);
-      return json({ account: publicRow(row) }, 200, cors);
-    }
-
-    // Crear una plantilla propia desde Predictable y mandarla a revisión de Meta.
-    if (action === "create_template") {
-      const acc = await loadAccount("wati");
-      if (!acc) return json({ error: "wati_not_connected" }, 428, cors);
-      let draft: wati.TemplateDraft;
-      try { draft = wati.validateTemplateDraft(payload); }
-      catch (e) { return json({ error: wati.humanError(e) }, 400, cors); }
-
-      const creds: wati.WatiCreds = { endpoint: acc.config?.endpoint, token: acc.secret };
-      // Meta no permite dos plantillas con el mismo nombre, ni reutilizar el de
-      // una borrada (lo bloquea 30 días): se avisa antes de quemarlo.
-      let existing: wati.WatiTemplate[] = [];
-      try { existing = await wati.listTemplates(creds); }
-      catch (e) { return json({ error: wati.humanError(e) }, 400, cors); }
-      const clash = existing.find((t) => t.name === draft.name);
-      if (clash) {
-        return json({
-          error: /delet/i.test(clash.status)
-            ? `Ya tuviste una plantilla llamada "${draft.name}" y la borraste. Meta no libera ese nombre en 30 días: elige uno distinto.`
-            : `Ya tienes una plantilla llamada "${draft.name}" (${clash.status}). Elige otro nombre.`,
-        }, 400, cors);
-      }
-
-      try {
-        await wati.createTemplate(creds, {
-          name: draft.name,
-          language: draft.language,
-          body: draft.body,
-          exampleParams: exampleParamsFor(draft.variables, payload.examples),
-          quickReplies: draft.quickReplies,
-          category: draft.category,
-          footer: draft.footer,
-        });
-      } catch (e) {
-        return json({ error: "Meta no aceptó la plantilla: " + wati.humanError(e) }, 400, cors);
-      }
-      const row = await saveWatiSync(db, acc);
-      return json({ account: publicRow(row), name: draft.name }, 200, cors);
-    }
-
-    // Borrar una plantilla en WATI (y en Meta) desde Predictable.
-    if (action === "delete_template") {
-      const acc = await loadAccount("wati");
-      if (!acc) return json({ error: "wati_not_connected" }, 428, cors);
-      const name = clean(payload.name, 200);
-      if (!name) return json({ error: "Falta el nombre de la plantilla." }, 400, cors);
-      const language = /^[a-z]{2}(_[A-Za-z]{2})?$/.test(String(payload.language ?? "")) ? String(payload.language) : undefined;
-
-      let waba = "";
-      try { waba = await wabaIdFor(db, acc); }
-      catch (e) { return json({ error: wati.humanError(e) }, 400, cors); }
-      if (!waba) {
-        return json({ error: "No pudimos leer el WABA id de tu número de WhatsApp, que es lo que WATI exige para borrar. Pulsa \"Sincronizar\" y vuelve a intentarlo." }, 400, cors);
-      }
-
-      const creds: wati.WatiCreds = { endpoint: acc.config?.endpoint, token: acc.secret };
-      try { await wati.deleteTemplate(creds, waba, name, language); }
-      catch (e) { return json({ error: "WATI no pudo borrarla: " + wati.humanError(e) }, 400, cors); }
-
-      const row = await saveWatiSync(db, acc);
-      return json({ account: publicRow(row) }, 200, cors);
-    }
-
     // Buzón de Apollo desde el que salen los emails por defecto (campañas sin
     // buzón propio y respuestas de la Bandeja). Vacío = el predeterminado de Apollo.
     if (action === "set_default_email_account") {
@@ -1129,24 +841,26 @@ Deno.serve(async (req) => {
     // «Meta ya aprobó mi nombre visible»: suelta el bloqueo 131037 y adelanta
     // a los leads retenidos (la próxima corrida prueba UN envío; si entrega,
     // salen los demás). Con Meta directo primero se relee el número: si Meta
-    // todavía no lo aprobó se dice, sin soltar nada. WATI no expone el estado
-    // del nombre, así que ahí se cree al usuario (es una sola prueba).
+    // todavía no lo aprobó se dice, sin soltar nada.
     if (action === "release_send_block") {
       let acc = await loadActiveWhatsApp(db, user.id);
-      if (!acc) return json({ error: "wati_not_connected" }, 428, cors);
-      if (acc.provider === "meta") {
+      if (!acc) return json({ error: "whatsapp_not_connected" }, 428, cors);
+      {
         try { acc = await whatsapp.syncMetaAccount(db, acc, { phone: true }); }
         catch (e) { return json({ error: "Meta no respondió: " + whatsapp.humanError(e) }, 502, cors); }
         if (acc.config?.phone_error) return json({ error: "Meta no respondió: " + acc.config.phone_error }, 502, cors);
         const st = String(acc.config?.quality?.name_status ?? "").toUpperCase();
-        const approved = (wati.NAME_APPROVED_STATUSES as readonly string[]).includes(st);
+        const approved = (waPolicy.NAME_APPROVED_STATUSES as readonly string[]).includes(st);
         if (!approved) {
           return json({ error: `Meta todavía reporta el nombre visible como ${st || "sin estado"}. Cuando lo apruebe, los envíos se retoman solos.` }, 409, cors);
         }
-        // syncMetaAccount ya lo soltó si era un 131037; cualquier otro bloqueo se suelta aquí.
-        if (acc.config?.send_block?.code && !acc.config.send_block.released) await whatsapp.releaseAccountBlock(db, acc, "user");
-      } else if (acc.config?.send_block?.code) {
-        await whatsapp.releaseAccountBlock(db, acc, "user");
+        // Meta responde 131037 hasta que el número se vuelve a registrar con
+        // el nombre ya aprobado: se hace aquí siempre (el usuario lo pidió),
+        // haya o no un bloqueo guardado, y se despierta a los retenidos.
+        const rr = await whatsapp.reregisterMetaPhone(db, acc, true);
+        if (rr.error) return json({ error: "Meta no dejó volver a registrar tu número: " + rr.error }, 502, cors);
+        if (acc.config?.send_block?.code) await whatsapp.releaseAccountBlock(db, acc, "user");
+        await whatsapp.wakeAccountBlockHolds(db, user.id, "131037");
       }
       const { data: row } = await db.from("channel_accounts").select("*").eq("id", acc.id).maybeSingle();
       return json({ account: publicRow(row) }, 200, cors);
@@ -1156,7 +870,7 @@ Deno.serve(async (req) => {
     // cada campaña; 0 = sin tope. campaign-run lo aplica sobre el de la campaña.
     if (action === "set_daily_cap") {
       const acc = await loadActiveWhatsApp(db, user.id);
-      if (!acc) return json({ error: "wati_not_connected" }, 428, cors);
+      if (!acc) return json({ error: "whatsapp_not_connected" }, 428, cors);
       const raw = payload.daily_cap;
       if (raw === null || raw === undefined || raw === "") {
         await patchChannelConfig(db, acc.id, {}, ["daily_cap"]);
@@ -1166,25 +880,6 @@ Deno.serve(async (req) => {
         await patchChannelConfig(db, acc.id, { daily_cap: n });
       }
       const { data: row } = await db.from("channel_accounts").select("*").eq("id", acc.id).maybeSingle();
-      return json({ account: publicRow(row) }, 200, cors);
-    }
-
-    // Estado del webhook. `confirmed: true` = "ya lo pegué en WATI": se cree al
-    // usuario (la API no deja listarlos) y queda verificado de verdad cuando
-    // llegue el primer callback.
-    if (action === "verify_webhook") {
-      const acc = await loadAccount("wati");
-      if (!acc) return json({ error: "wati_not_connected" }, 428, cors);
-      const url = webhookUrlFor(acc.webhook_secret);
-      const creds: wati.WatiCreds = { endpoint: acc.config?.endpoint, token: acc.secret };
-      let webhook: Json = await ensureWebhook(creds, acc.config?.webhook, url, acc.config?.channel);
-      if (payload.confirmed === true && !webhook.registered) {
-        webhook = { ...webhook, manual_confirmed_at: new Date().toISOString() };
-      }
-      const cfg = { ...acc.config, webhook };
-      const { data: row, error } = await db
-        .from("channel_accounts").update({ config: cfg }).eq("id", acc.id).select("*").single();
-      if (error) throw new Error(error.message);
       return json({ account: publicRow(row) }, 200, cors);
     }
 
@@ -1226,7 +921,7 @@ Deno.serve(async (req) => {
 
     if (action === "disconnect") {
       const provider = String(payload.provider ?? "");
-      if (!["wati", "dripify", "apollo", "meta", "unipile"].includes(provider)) return json({ error: "provider inválido" }, 400, cors);
+      if (!["dripify", "apollo", "meta", "unipile"].includes(provider)) return json({ error: "provider inválido" }, 400, cors);
       // LinkedIn nativo: la cuenta se borra también en Unipile (deja de
       // cobrarse y la sesión de LinkedIn deja de usarse). Si falla, se sigue:
       // sin account_id guardado el motor ya no puede enviar.
@@ -1246,9 +941,8 @@ Deno.serve(async (req) => {
         return json({ ok: true, kept: true, ...linkedinPayload(await linkedinRows()) }, 200, cors);
       }
       // La fila se conserva (status 'disconnected', credencial borrada) para
-      // que webhook_secret sobreviva: WATI solo sabe CREAR webhooks (listar o
-      // borrar responde 405 y el tenant tiene tope) y Dripify tiene la URL
-      // pegada en cada campaña. Borrar la fila rotaba el secreto al
+      // que webhook_secret sobreviva: Dripify tiene la URL pegada en cada
+      // campaña. Borrar la fila rotaba el secreto al
       // reconectar y todo callback llegaba a una clave desconocida:
       // respuestas y recibos perdidos en silencio. Mientras la migración
       // 20260925000001 (que admite ese status) no esté aplicada, se borra
@@ -1268,7 +962,8 @@ Deno.serve(async (req) => {
   } catch (err) {
     console.error("[channel-connect]", action, err);
     if (err instanceof unipile.UnipileError) return json({ error: unipile.humanError(err) }, err.status >= 400 && err.status < 500 ? 400 : 502, cors);
-    const status = err instanceof wati.WatiError ? (err.status >= 400 && err.status < 500 ? 400 : 502) : 500;
-    return json({ error: wati.humanError(err) }, status, cors);
+    const st = whatsapp.errorStatus(err);
+    const status = st ? (st >= 400 && st < 500 ? 400 : 502) : 500;
+    return json({ error: whatsapp.humanError(err) }, status, cors);
   }
 });

@@ -63,7 +63,7 @@ Deno.test("noWhatsappCode: 131026 y el texto de número no registrado; no confun
   assertEquals(noWhatsappCode("(#131026) Message Undeliverable."), "131026");
   assertEquals(noWhatsappCode("Receiver is not a valid WhatsApp user"), "not_on_whatsapp");
   assertEquals(noWhatsappCode("Invalid WhatsApp number"), "not_on_whatsapp");
-  assertEquals(noWhatsappCode("Message Undeliverable"), "not_on_whatsapp"); // el historial de WATI a veces trae solo el título de #131026
+  assertEquals(noWhatsappCode("Message Undeliverable"), "not_on_whatsapp"); // a veces llega solo el título de #131026
   assertEquals(noWhatsappCode("#131037 display name not approved"), null);
   assertEquals(noWhatsappCode("#1310260"), null);
   assertEquals(noWhatsappCode("#132001 template does not exist"), null);

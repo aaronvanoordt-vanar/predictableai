@@ -19,7 +19,7 @@ El estado por cuenta vive donde ya vivía: `channel_accounts.config.guard` (`sta
 ## Cuándo sí y cuándo no (por canal)
 
 **WhatsApp** (`whatsappGuard`, aplicado en `preflight` de `campaign-run`)
-- Rampa: 20 envíos de campaña el primer día y +30 % por día hasta el 80 % del nivel de Meta (250 si no se conoce el nivel, p. ej. WATI), sin pasar del tope del canal. ~9 días para un número de nivel 250.
+- Rampa: 20 envíos de campaña el primer día y +30 % por día hasta el 80 % del nivel de Meta (250 si Meta todavía no informó el nivel), sin pasar del tope del canal. ~9 días para un número de nivel 250.
 - Calidad en amarillo: el tope va a la mitad, también con la rampa terminada. En rojo ya retenía `qualityGuardActive`; los bloqueos de cuenta (#131037) y las fallas de plantilla siguen como estaban.
 - **Las cuentas conectadas antes del 2026-11-17 (`GUARD_EPOCH`) no entran en rampa**: ya venían enviando y no se les corta el volumen al desplegar.
 
@@ -59,7 +59,7 @@ El estado por cuenta vive donde ya vivía: `channel_accounts.config.guard` (`sta
 **Límites reales**
 - Un número de la API no puede «tocar» un botón: la semilla escribe el texto del botón. Meta lo ve como una respuesta de texto del destinatario.
 - La calidad que mide Meta depende sobre todo de bloqueos y reportes de usuarios reales. Las conversaciones con semillas suman respuestas y ayudan a subir de nivel, pero no garantizan la calidad.
-- **Pendiente de probar con números reales**: que la API de Meta/WATI entregue mensajes entre dos números de empresa en cada país. Si la semilla nunca recibe la plantilla, el envío queda «enviado, sin respuesta» y la página lo muestra.
+- **Pendiente de probar con números reales**: que la API de Meta entregue mensajes entre dos números de empresa en cada país. Si la semilla nunca recibe la plantilla, el envío queda «enviado, sin respuesta» y la página lo muestra.
 - Los números semilla deben ser **dedicados** (no usarlos para atender leads).
 
 ### Cuentas semilla (solo el equipo)
