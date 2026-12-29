@@ -289,6 +289,8 @@
     'company:crm_companies(id, name, domain), contact:prospect_list_members(id, name, first_name, last_name, title, email, phone, company, contact_status)';
   var OPP_PRO = ', next_step, next_step_at, priority, forecast_category, deal_type, probability, last_activity_at';
   var COMPANY_SELECT = 'id, user_id, name, domain, website, industry, employee_count, annual_revenue, founded_year, country, state, city, phone, linkedin_url, logo_url, description, owner_name, notes, source, external_source, created_at, updated_at';
+  // Solo para UNA cuenta. En la carga general los conteos van aparte (loadCounts):
+  // contarlos dentro de la consulta de cuentas agotaba el tiempo de la base.
   var COMPANY_COUNTS = ', people:prospect_list_members(count), deals:crm_opportunities(count), signals:radar_signals(count)';
   var TASK_BASE = 'id, user_id, title, notes, due_at, done_at, company_id, member_id, opportunity_id, owner_name, created_at, ' +
     'company:crm_companies(id, name), contact:prospect_list_members(id, name, first_name, last_name), opportunity:crm_opportunities(id, name)';
@@ -302,6 +304,8 @@
     if (!client) { state.error = 'Supabase no está inicializado. Recarga la página.'; render(); return; }
     state.loading = true;
     state.error = '';
+    state.partial = [];
+    var step = '';
     render();
     try {
       var u = await client.auth.getUser();
@@ -310,33 +314,35 @@
       state.me.id = user.id;
       var st = await client.rpc('crm_ensure_pipeline');
       if (st.error) {
+        step = 'etapas';
         if (isMissingSchema(st.error)) { state.missing = true; return; }
         throw st.error;
       }
       state.missing = false;
       state.stages = (st.data || []).slice().sort(function (a, b) { return a.position - b.position; });
       var oppsRes = await selectOpps(client);
-      if (oppsRes.error) throw oppsRes.error;
+      if (oppsRes.error) { step = 'oportunidades'; throw oppsRes.error; }
       var since = new Date(Date.now() - 30 * 86400000).toISOString();
       var q0 = new Date(); q0.setMonth(q0.getMonth() - 6);
       var res = await Promise.all([
         client.from('crm_stages').select('id, user_id, name, position, kind, probability, auto_key').limit(2000),
-        client.from('crm_companies').select(COMPANY_SELECT + COMPANY_COUNTS).order('updated_at', { ascending: false }).limit(MAX_ROWS),
+        client.from('crm_companies').select(COMPANY_SELECT).order('updated_at', { ascending: false }).limit(MAX_ROWS),
         client.from('crm_tasks').select(taskSelect()).or('done_at.is.null,done_at.gt."' + since + '"').order('due_at', { ascending: true, nullsFirst: false }).limit(MAX_ROWS),
         client.from('profiles').select('full_name').eq('id', user.id).maybeSingle(),
         state.pro ? client.rpc('crm_assignable_users') : Promise.resolve({ data: [] }),
         client.rpc('team_is_manager'),
         state.pro ? client.from('crm_quotas').select('user_id, month, currency, amount').gte('month', q0.toISOString().slice(0, 10)).limit(2000) : Promise.resolve({ data: [] }),
       ]);
-      if (res[1].error) throw res[1].error;
-      if (res[2].error) throw res[2].error;
+      // Las oportunidades ya están: si cuentas o tareas fallan, el CRM abre igual y lo dice.
+      if (res[1].error) { state.partial.push('cuentas'); console.warn('[crm] cuentas:', res[1].error.message); }
+      if (res[2].error) { state.partial.push('tareas'); console.warn('[crm] tareas:', res[2].error.message); }
       state.opps = oppsRes.data || [];
       state.oppsCapped = state.opps.length >= MAX_ROWS;
       var mine = {};
       state.stages.forEach(function (s) { mine[s.id] = 1; });
       state.allStages = state.stages.map(function (s) { return Object.assign({ user_id: user.id }, s); })
         .concat(((res[0] && res[0].data) || []).filter(function (s) { return !mine[s.id]; }));
-      state.companies = (res[1].data || []).map(flattenCounts);
+      state.companies = (res[1].data || []).map(noCounts);
       state.companiesCapped = state.companies.length >= MAX_ROWS;
       state.tasks = res[2].data || [];
       state.me.name = (res[3] && res[3].data && res[3].data.full_name) || '';
@@ -348,12 +354,13 @@
       state.loaded = true;
       state.animate = true;
       paintBadge();
+      loadCounts();
       loadSuggestions();
       loadNativeStatus();
       if (state.tab === 'home') loadHistory();
       if (!state.backfilled) backfill();
     } catch (e) {
-      state.error = 'No pudimos cargar el CRM: ' + errMsg(e);
+      state.error = 'No pudimos cargar el CRM' + (step ? ' (' + step + ')' : '') + ': ' + errMsg(e);
     } finally {
       state.loading = false;
       render();
@@ -499,6 +506,30 @@
     return c;
   }
 
+  /** Cuenta recién cargada: sus conteos llegan después (null = todavía no se sabe). */
+  function noCounts(c) { c.people_count = c.deal_count = c.signal_count = null; return c; }
+
+  /** Contactos, oportunidades y señales por cuenta, en segundo plano: solo se leen los ids de cuenta. */
+  async function loadCounts() {
+    var list = state.companies;
+    await Promise.all([['prospect_list_members', 'people_count'], ['crm_opportunities', 'deal_count'], ['radar_signals', 'signal_count']].map(async function (x) {
+      try {
+        var by = {}, page = 1000, last = null;
+        for (;;) {
+          var q = sb().from(x[0]).select('id, company_id').not('company_id', 'is', null).order('id', { ascending: true }).limit(page);
+          if (last) q = q.gt('id', last);
+          var r = await q;
+          if (r.error) throw r.error;
+          r.data.forEach(function (m) { by[m.company_id] = (by[m.company_id] || 0) + 1; });
+          if (r.data.length < page) break;
+          last = r.data[r.data.length - 1].id;
+        }
+        list.forEach(function (c) { c[x[1]] = by[c.id] || 0; });
+      } catch (e) { console.warn('[crm] conteo de ' + x[0] + ':', e && e.message); }
+    }));
+    if (state.companies === list && state.tab === 'accounts') render();
+  }
+
   /** Enlaza a sus cuentas los leads y señales anteriores al CRM (una vez por sesión). */
   async function backfill() {
     state.backfilled = true;
@@ -506,8 +537,8 @@
       var r = await sb().rpc('crm_backfill_companies');
       var d = r && r.data;
       if (d && (d.companies_created || d.contacts_linked || d.signals_linked)) {
-        var c = await sb().from('crm_companies').select(COMPANY_SELECT + COMPANY_COUNTS).order('updated_at', { ascending: false }).limit(MAX_ROWS);
-        if (!c.error) { state.companies = (c.data || []).map(flattenCounts); state.companiesCapped = state.companies.length >= MAX_ROWS; render(); }
+        var c = await sb().from('crm_companies').select(COMPANY_SELECT).order('updated_at', { ascending: false }).limit(MAX_ROWS);
+        if (!c.error) { state.companies = (c.data || []).map(noCounts); state.companiesCapped = state.companies.length >= MAX_ROWS; render(); loadCounts(); }
       }
     } catch (e) { /* se reintenta en la próxima sesión */ }
   }
@@ -1203,6 +1234,7 @@
     state.animate = false;
     var html = '<div class="crm-wrap' + (anim ? ' crm-anim' : '') + '">' + headerHtml();
     if (state.error) html += '<div class="crm-error">' + esc(state.error) + ' <button type="button" class="btn btn-ghost btn-sm" data-act="reload">Reintentar</button></div>';
+    if (state.partial && state.partial.length) html += '<div class="crm-warn">' + (state.partial.length > 1 ? 'No pudimos cargar tus cuentas ni tus tareas.' : state.partial[0] === 'cuentas' ? 'No pudimos cargar tus cuentas.' : 'No pudimos cargar tus tareas.') + ' <button type="button" class="btn btn-ghost btn-sm" data-act="reload">Reintentar</button></div>';
     if (state.loaded && !state.pro) html += '<div class="crm-warn">Las funciones nuevas del CRM (delegación, próximos pasos, actividades, cuotas) se activan cuando se aplique la migración <code>20261204163000_crm_pro</code>.</div>';
     if (!state.loaded && state.loading) html += '<div class="crm-loading">Cargando el CRM…</div>';
     else if (state.loaded) {
@@ -1526,7 +1558,7 @@
       h += '<tr><td><button type="button" class="crm-link crm-co" data-act="open-company" data-id="' + esc(c.id) + '">' + logoHtml(c) + '<span><b>' + esc(c.name) + '</b>' +
         (c.domain ? '<span class="crm-muted crm-block">' + esc(c.domain) + '</span>' : '') + '</span></button></td>' +
         '<td>' + esc(c.industry || '') + '</td><td>' + esc(c.employee_count || '') + '</td><td>' + esc(c.country || '') + '</td>' +
-        '<td class="num">' + esc(c.people_count || 0) + '</td><td class="num">' + esc(x ? x.n : 0) + '</td><td class="num">' + esc(x ? totals(x.list).join(' · ') : '') + '</td><td class="num">' + esc(c.signal_count || 0) + '</td></tr>';
+        '<td class="num">' + esc(c.people_count == null ? '—' : c.people_count) + '</td><td class="num">' + esc(x ? x.n : 0) + '</td><td class="num">' + esc(x ? totals(x.list).join(' · ') : '') + '</td><td class="num">' + esc(c.signal_count == null ? '—' : c.signal_count) + '</td></tr>';
     });
     h += '</tbody></table></div>';
     if (list.length > 500) h += '<p class="crm-muted">Mostrando 500 de ' + list.length + ': afina la búsqueda.</p>';
