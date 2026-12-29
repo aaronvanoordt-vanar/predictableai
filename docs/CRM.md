@@ -35,3 +35,4 @@ Pedido del dueño: «que la parte de CRM sea mucho más potente: métricas, opor
 
 - **Políticas RLS**: el conjunto de personas visibles se resuelve una vez por consulta con `crm_teammate_ids()` / `crm_managed_ids()` (migración `20261229190000`). No llames a `crm_is_teammate(user_id)` ni `crm_manages(user_id)` dentro de una política: corren por cada fila de todas las cuentas y el CRM pasa del límite de tiempo.
 - **Reuniones del dashboard**: leads marcados «Reunión agendada / tomada» + cuentas con una actividad `meeting` o `visit`, sin contar dos veces (`CRMMetrics.meetingsWon`).
+- **Carga del CRM**: cuentas y conteos por cuenta van en consultas separadas (`loadCounts`); no vuelvas a pedir `(count)` embebido para toda la lista. Si fallan cuentas o tareas, el CRM abre igual con un aviso.
