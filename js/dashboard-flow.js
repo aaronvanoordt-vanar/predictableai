@@ -86,6 +86,27 @@
     return n == null ? null : Math.min(n, 25);
   }
 
+  // Reuniones conseguidas: leads marcados en la Bandeja o en Listas + cuentas con
+  // una reunión o visita registrada en el CRM (CRMMetrics.meetingsWon). Lo usan el
+  // paso «Reuniones» y la tarjeta «Reuniones generadas». null = no disponible.
+  async function meetingCount(uid) {
+    try {
+      if (!uid) {
+        var s = await sb().auth.getSession();
+        uid = s && s.data && s.data.session && s.data.session.user && s.data.session.user.id;
+        if (!uid) return null;
+      }
+      var marked = function (q) { return q.eq('user_id', uid).in('contact_status', MEETING_STATUSES); };
+      var total = await count('prospect_list_members', marked);
+      if (total == null) return null;
+      var acts = await sb().from('crm_activities').select('kind, company_id, member_id, opportunity_id').eq('user_id', uid).in('kind', ['meeting', 'visit']).limit(1000);
+      if (acts.error || !(acts.data || []).length || !global.CRMMetrics) return total; // sin CRM Pro: solo los leads
+      var leads = await marked(sb().from('prospect_list_members').select('id, company_id')).limit(1000);
+      if (leads.error) return total;
+      return total - leads.data.length + global.CRMMetrics.meetingsWon(leads.data, acts.data);
+    } catch (e) { return null; }
+  }
+
   async function fetchState() {
     var auth = await sb().auth.getUser();
     var user = auth && auth.data ? auth.data.user : null;
@@ -103,7 +124,7 @@
       count('campaigns', byUser),
       count('inbox_messages', function (q) { return byUser(q).eq('direction', 'in').is('read_at', null); }),
       count('inbox_messages', function (q) { return byUser(q).eq('direction', 'in'); }),
-      count('prospect_list_members', function (q) { return byUser(q).in('contact_status', MEETING_STATUSES); }),
+      meetingCount(uid),
       count('coach_meetings', byUser),
     ]);
 
@@ -295,5 +316,5 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
 
-  global.dashboardFlow = { refresh: function () { return refresh(true); } };
+  global.dashboardFlow = { refresh: function () { return refresh(true); }, meetingCount: meetingCount };
 })(window);

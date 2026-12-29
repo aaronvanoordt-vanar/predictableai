@@ -2283,7 +2283,7 @@ html[data-theme="dark"] { --sk-sheen: rgba(255,255,255,0.06); }
     <div class="stat-card">
       <div class="stat-label">Reuniones generadas</div>
       <div class="stat-val" id="stat-reuniones">—</div>
-      <div class="stat-sub">Marcadas con «Reunión conseguida» en la Bandeja o en Listas</div>
+      <div class="stat-sub">Marcadas en la Bandeja o en Listas, o registradas en el CRM</div>
     </div>
     <div class="stat-card">
       <div class="stat-label">Contactos en secuencia</div>
@@ -3316,7 +3316,7 @@ html[data-theme="dark"] { --sk-sheen: rgba(255,255,255,0.06); }
 <script src="js/credits.js"></script>
 <script src="js/billing-cfdi.js"></script>
 <script src="js/skeletons.js"></script>
-<script src="js/i18n.js?v=20261209"></script>
+<script src="js/i18n.js?v=20261229"></script>
 <script src="js/api.js?v=20261116"></script>
 <script src="js/apollo-enums.js"></script>
 <script src="js/company-context.js?v=20260823"></script>
@@ -3372,7 +3372,7 @@ html[data-theme="dark"] { --sk-sheen: rgba(255,255,255,0.06); }
 <script src="js/developers.js?v=20260923"></script>
 <script src="js/team-metrics.js?v=20261017"></script>
 <script src="js/team.js?v=20261018b"></script>
-<script src="js/crm-metrics.js?v=20261204"></script>
+<script src="js/crm-metrics.js?v=20261229"></script>
 <script src="js/crm-insights.js?v=20261204"></script>
 <script src="js/crm-import.js?v=20261204"></script>
 <script src="js/crm.js?v=20261204"></script>
@@ -3384,7 +3384,7 @@ html[data-theme="dark"] { --sk-sheen: rgba(255,255,255,0.06); }
 <script src="js/context-gate.js?v=20261018c"></script>
 <script src="js/onboarding-tour.js"></script>
 <script src="js/ux.js?v=20261023"></script>
-<script src="js/dashboard-flow.js?v=20261023"></script>
+<script src="js/dashboard-flow.js?v=20261229"></script>
 <script>
 // ─── ROL PROPIO (solo lectura) ─────────────────────────────────────
 // El rol lo asigna un admin/director del equipo (tabla "Equipo" más abajo).
@@ -4315,18 +4315,11 @@ async function loadDashboardStats() {
       statContactos.setAttribute('data-count', totalContactos);
     }
 
-    // Reuniones conseguidas (contact_status = reunion_agendada/reunion_tomada,
-    // marcadas desde el Inbox de WhatsApp o el CRM de Contactos).
-    const { count: meetings, error: meetErr } = await sb
-      .from('prospect_list_members')
-      .select('id', { count: 'exact', head: true })
-      .in('contact_status', ['reunion_agendada', 'reunion_tomada']);
-    if (!meetErr) {
-      const statReuniones = document.getElementById('stat-reuniones');
-      if (statReuniones) statReuniones.setAttribute('data-count', meetings || 0);
-    } else {
-      console.warn('[dashboard] Error loading meetings:', meetErr.message);
-    }
+    // Reuniones conseguidas: el mismo conteo que el paso «Reuniones» del flujo
+    // (leads marcados + reuniones registradas en el CRM; js/dashboard-flow.js).
+    const meetings = window.dashboardFlow && window.dashboardFlow.meetingCount ? await window.dashboardFlow.meetingCount() : null;
+    const statReuniones = document.getElementById('stat-reuniones');
+    if (statReuniones && meetings != null) statReuniones.setAttribute('data-count', meetings);
   } catch (e) {
     console.warn('[dashboard] Failed to load stats:', e.message);
   }

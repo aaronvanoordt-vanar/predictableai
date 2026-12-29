@@ -425,7 +425,7 @@ window.I18N_DICTS.en = Object.assign(window.I18N_DICTS.en || {}, {
   "Desarrolladores": "Developers",
   "Tema de la interfaz": "Interface theme",
   "Idioma de la interfaz": "Interface language",
-  "Marcadas con «Reunión conseguida» en la Bandeja o en Listas": "Marked as “Meeting booked” in the Inbox or in Lists",
+  "Marcadas en la Bandeja o en Listas, o registradas en el CRM": "Marked in the Inbox or in Lists, or logged in the CRM",
   "Gestiona tus clientes: status, materiales y métricas de CRM.": "Manage your clients: status, materials and CRM metrics.",
   "Qué empresas de tus países objetivo necesitan lo que vendes ahora mismo. Nace de tu contexto, se alimenta del Intelligence Hub y termina en Listas y Campañas.": "Which companies in your target countries need what you sell right now. It starts from your context, draws on the Intelligence Hub and ends in Lists and Campaigns.",
   "El primer paso: quién eres y a quién le vendes. Todo lo demás se ejecuta con esto": "Step one: who you are and who you sell to. Everything else runs on this",

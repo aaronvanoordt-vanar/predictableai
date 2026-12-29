@@ -364,6 +364,23 @@
     return { from: from.toISOString(), to: to.toISOString() };
   }
 
+  /**
+   * Reuniones conseguidas: los leads marcados «Reunión agendada / tomada» más
+   * las cuentas con una reunión o visita registrada en el CRM. Una cuenta cuenta
+   * una vez, y no se suma si uno de sus leads ya está marcado.
+   */
+  function meetingsWon(leads, activities) {
+    var seen = {}, extra = {};
+    (leads || []).forEach(function (m) { seen['m' + m.id] = 1; if (m.company_id) seen['c' + m.company_id] = 1; });
+    (activities || []).forEach(function (a) {
+      if (a.kind !== 'meeting' && a.kind !== 'visit') return;
+      if (a.member_id && seen['m' + a.member_id]) return;
+      var k = a.company_id ? 'c' + a.company_id : a.member_id ? 'm' + a.member_id : a.opportunity_id ? 'o' + a.opportunity_id : null;
+      if (k && !seen[k]) extra[k] = 1;
+    });
+    return Object.keys(extra).length + (leads || []).length;
+  }
+
   global.CRMMetrics = {
     FORECAST_CATEGORIES: FORECAST_CATEGORIES,
     probability: function (o, stages) { return probability(o, stageMap(stages)); },
@@ -378,6 +395,7 @@
     trend: trend,
     attention: attention,
     upcomingSteps: upcomingSteps,
+    meetingsWon: meetingsWon,
     idleDays: idleDays,
     monthKeys: monthKeys,
     periodBounds: periodBounds,

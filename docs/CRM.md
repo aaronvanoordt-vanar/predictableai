@@ -30,3 +30,8 @@ Pedido del dueño: «que la parte de CRM sea mucho más potente: métricas, opor
 - Pipelines compartidos por equipo (hoy cada persona tiene el suyo; la UI mapea por etapa equivalente).
 - Campos personalizados y vistas guardadas.
 - Recordatorio push del próximo paso (hoy: dashboard, Resumen y contador del menú).
+
+## Permisos de equipo y conteo de reuniones (2026-12-29)
+
+- **Políticas RLS**: el conjunto de personas visibles se resuelve una vez por consulta con `crm_teammate_ids()` / `crm_managed_ids()` (migración `20261229190000`). No llames a `crm_is_teammate(user_id)` ni `crm_manages(user_id)` dentro de una política: corren por cada fila de todas las cuentas y el CRM pasa del límite de tiempo.
+- **Reuniones del dashboard**: leads marcados «Reunión agendada / tomada» + cuentas con una actividad `meeting` o `visit`, sin contar dos veces (`CRMMetrics.meetingsWon`).

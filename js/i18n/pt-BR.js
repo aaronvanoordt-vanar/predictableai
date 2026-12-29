@@ -466,7 +466,7 @@ window.I18N_DICTS['pt-BR'] = {
   "Tu operación de revenue, en un vistazo": "Sua operação de receita, em um piscar de olhos",
   "+ Nueva campaña": "+ Nova campanha",
   "Reuniones generadas": "Reuniões geradas",
-  "Marcadas con «Reunión conseguida» en la Bandeja o en Listas": "Marcadas com «Reunião conseguida» na Caixa de entrada ou em Listas",
+  "Marcadas en la Bandeja o en Listas, o registradas en el CRM": "Marcadas na Caixa de entrada ou em Listas, ou registradas no CRM",
   "Contactos en secuencia": "Contatos em sequência",
   "Guarda tu primera lista para empezar": "Salve sua primeira lista para começar",
   "Open rate emails": "Taxa de abertura de emails",
