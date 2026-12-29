@@ -142,3 +142,26 @@ Deno.test("CRM Pro: enums = CHECK de la migración = js/crm.js", () => {
   assertEquals(jsKeys("ACTIVITY_KINDS"), [...ACTIVITY_KINDS]);
   assertEquals([...M.FORECAST_CATEGORIES].sort(), [...FORECAST_CATEGORIES].sort());
 });
+
+Deno.test("reuniones conseguidas: leads marcados + cuentas con reunión en el CRM, sin contar dos veces", () => {
+  const leads = [{ id: "m1", company_id: "c1" }, { id: "m2", company_id: "c1" }, { id: "m3", company_id: null }];
+  const acts = [
+    { kind: "meeting", company_id: "c1" }, // ya la cuentan sus leads
+    { kind: "meeting", company_id: null, member_id: "m3" }, // lead ya marcado
+    { kind: "meeting", company_id: "c2" },
+    { kind: "visit", company_id: "c2" }, // misma cuenta
+    { kind: "visit", company_id: "c3" },
+    { kind: "call", company_id: "c4" }, // una llamada no es reunión
+    { kind: "meeting", company_id: null, member_id: null, opportunity_id: "o1" },
+  ];
+  assertEquals(M.meetingsWon(leads, acts), 6);
+  assertEquals(M.meetingsWon([], acts.slice(0, 1)), 1);
+  assertEquals(M.meetingsWon([], []), 0);
+});
+
+Deno.test("CRM: las políticas de equipo se resuelven una vez por consulta, no por fila", () => {
+  const sql = read("supabase/migrations/20261229190000_crm_rls_performance.sql").replace(/--.*$/gm, "");
+  const policies = sql.slice(sql.indexOf("ALTER POLICY"));
+  assert(!/crm_(manages|is_teammate)\(/.test(policies));
+  assert(!/(?<!SELECT )auth\.uid\(\)/.test(policies));
+});
